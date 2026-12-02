@@ -1,0 +1,144 @@
+  ===============================================================================
+                    HARDVO — DELIVERY PARTNER APP WORKFLOW
+  ===============================================================================
+  Document : Delivery App Work Flow
+  Product  : HARDVO Delivery Partner Application
+  Date     : 27 November 2026
+  Status   : Proposed flow
+
+  -------------------------------------------------------------------------------
+  PURPOSE
+  -------------------------------------------------------------------------------
+  This document explains, step by step, how a delivery partner (rider) uses the
+  HARDVO Delivery App to handle an order — from the moment an order appears, to
+  picking the items, delivering them, and confirming hand-over with the customer.
+
+
+  -------------------------------------------------------------------------------
+  OVERVIEW — THE FULL JOURNEY
+  -------------------------------------------------------------------------------
+      1. Login
+      2. New order appears  ->  Rider ACCEPTS it
+      3. Order items are shown to the rider
+      4. Rider PICKS each item one by one
+      5. When ALL items are picked  ->  Rider taps START (Out for Delivery)
+      6. Rider reaches the customer
+      7. Rider enters the OTP + uploads item images  ->  Delivery CONFIRMED
+      8. Order marked DELIVERED (and cash collected, if COD)
+
+
+  -------------------------------------------------------------------------------
+  STEP 1 — LOGIN
+  -------------------------------------------------------------------------------
+  - The rider opens the app and logs in with their registered mobile number.
+  - Only approved delivery partners can log in.
+  - After login, the rider lands on the "Orders" screen.
+
+
+  -------------------------------------------------------------------------------
+  STEP 2 — NEW ORDER APPEARS & RIDER ACCEPTS
+  -------------------------------------------------------------------------------
+  - Available orders (ready for delivery) are listed to the rider.
+  - The rider taps an order and presses ACCEPT.
+  - Once accepted, that order becomes assigned to this rider only — another
+    rider can no longer take the same order.
+  - After accepting, the customer's name, contact and delivery address become
+    visible to the rider.
+
+
+  -------------------------------------------------------------------------------
+  STEP 3 — ORDER ITEMS ARE SHOWN
+  -------------------------------------------------------------------------------
+  - The app shows the full item list for the order:
+        * Product name & image
+        * Variant (size / colour, if any)
+        * Quantity to pick
+  - The rider also sees the pickup location (store / warehouse).
+
+
+  -------------------------------------------------------------------------------
+  STEP 4 — PICK ITEMS ONE BY ONE
+  -------------------------------------------------------------------------------
+  - The rider collects the items from the store and marks each item as PICKED
+    in the app, one at a time.
+  - Each item shows a clear status:  "To pick"  ->  "Picked".
+  - A running progress is visible, e.g. "3 of 5 items picked".
+  - This makes sure no item is missed before the rider leaves the store.
+
+
+  -------------------------------------------------------------------------------
+  STEP 5 — START DELIVERY (OUT FOR DELIVERY)
+  -------------------------------------------------------------------------------
+  - The START button becomes active ONLY after ALL items are marked picked.
+  - When the rider taps START:
+        * The order status changes to "Out for Delivery".
+        * The customer can now see "Out for Delivery" on their side.
+  - The rider then heads to the customer's address (with map / navigation).
+
+
+  -------------------------------------------------------------------------------
+  STEP 6 — REACHING THE CUSTOMER
+  -------------------------------------------------------------------------------
+  - The rider has the delivery address, landmark and customer contact.
+  - Map navigation helps the rider reach the location.
+
+
+  -------------------------------------------------------------------------------
+  STEP 7 — DELIVERY CONFIRMATION (OTP + ITEM IMAGES)
+  -------------------------------------------------------------------------------
+  At the doorstep, to confirm the hand-over the rider must:
+
+    (a) ENTER THE OTP
+        - The customer sees a delivery OTP inside their own order screen.
+        - The customer reads out this OTP to the rider.
+        - The rider enters it in the app to prove the right person received
+          the order.
+        - If the OTP is wrong, delivery cannot be confirmed. (Repeated wrong
+          attempts are temporarily blocked for safety.)
+
+    (b) UPLOAD ITEM IMAGES (DELIVERY PROOF)
+        - The rider captures / uploads image(s) of the delivered items as
+          proof of delivery.
+
+  - Once the correct OTP is entered and the image(s) are uploaded, the delivery
+    is CONFIRMED.
+
+
+  -------------------------------------------------------------------------------
+  STEP 8 — ORDER DELIVERED
+  -------------------------------------------------------------------------------
+  - After confirmation, the order is marked DELIVERED.
+  - For Cash-on-Delivery orders, the amount to collect is shown, and on
+    completion the payment is recorded as collected.
+  - The completed order moves to the rider's "Completed" list.
+
+
+  -------------------------------------------------------------------------------
+  CUSTOMER SIDE (FOR REFERENCE)
+  -------------------------------------------------------------------------------
+  - The customer can track the order status: Confirmed -> Out for Delivery ->
+    Delivered.
+  - When the order is out for delivery, the customer sees the delivery OTP in
+    their order screen and shares it with the rider at hand-over.
+
+
+  -------------------------------------------------------------------------------
+  KEY RULES (SUMMARY)
+  -------------------------------------------------------------------------------
+  - One order can be accepted by only one rider.
+  - Delivery cannot START until EVERY item is picked.
+  - Delivery cannot be CONFIRMED without the correct OTP AND item image(s).
+  - OTP is shown only on the customer's side; the rider must obtain it from the
+    customer.
+
+
+  -------------------------------------------------------------------------------
+  NOTE
+  -------------------------------------------------------------------------------
+  This is the agreed delivery workflow for the HARDVO Delivery Partner App.
+  The existing HARDVO website continues to run on its current flow; this new
+  flow applies to the delivery app and works alongside it.
+
+  ===============================================================================
+                                  END OF DOCUMENT
+  ===============================================================================

@@ -1,0 +1,89 @@
+HARDVO - REMAINING WORK REPORT
+Status against the HARDVO App Module Documentation (Nov 12, 2026) - 20 Nov 2026
+==============================================================================
+
+1. SUMMARY
+----------
+- Main App: 43 of 49 modules done, 3 partial (online payment), 3 removed (image search).
+- Delivery App: all 8 modules built; module 7 is partial (signature and GPS missing).
+  The full delivery flow is not yet tested.
+- Backend: Node API on the existing hardvostore database, shared by both apps.
+  The database schema has not been changed.
+- Note: the module document specifies Flutter; both apps have been built in React Native.
+  Please confirm this is acceptable.
+
+
+2. MODULE STATUS
+----------------
+MAIN APP (Customer + Partner)
+
+[Code done] 1-4 Login, OTP, user type, session
+    Firebase console setup needed (see section 3). Real OTP not yet tested on a phone.
+
+[Done]      5-24 Home, catalog, pricing, search
+    Live data from the database, Google Maps location, auto-location, offline cache (Redux).
+
+[Removed]   25-27 Image search
+    Not built. Needs a decision on whether it comes back; it needs an image-matching service.
+
+[Done]      28-40 3D store, cart, checkout
+    Delivery fee (Rs 40) and free-delivery amount (Rs 999) are assumptions; please confirm.
+
+[Partial]   41-43 Online payment
+    Backend Razorpay integration ready. Razorpay SDK not added to the app yet, so only
+    Cash on Delivery is shown. Needs Razorpay keys.
+
+[Done]      44-49 Orders, tracking, profile
+    Placing a real order has not been tested against the live database.
+
+
+DELIVERY APP
+
+[Code done] 1 Delivery login
+    Firebase files for the delivery app not added. No delivery employee exists in the CRM
+    yet, so nobody can log in.
+
+[Built]     2-6, 8 Orders, accept, pickup, picked up, out for delivery, complete
+    Not tested end to end. Needs a delivery employee and a test online order.
+
+[Partial]   7 Delivery confirmation
+    Customer OTP and photo proof work. Signature is missing. GPS location is supported by
+    the API but not yet sent by the app.
+
+
+3. NEEDED FROM THE CLIENT / TEAM
+--------------------------------
+1. Firebase: add SHA-1 and SHA-256 keys to Android app com.hardvo_app; enable the Play
+   Integrity API; register iOS app com.hardvo.app and share GoogleService-Info.plist;
+   register com.hardvo.delivery (Android + iOS) and share its files; add test phone numbers.
+2. Razorpay API keys for online payment.
+3. A delivery employee in the CRM (Department = Delivery) and approval to place a test order.
+4. Production server and domain for the backend (HTTPS). The apps currently point to a
+   development machine.
+5. Confirm the delivery fee, the free-delivery amount, and how partner "Price on request"
+   products should behave.
+6. Apple Developer account: APNs key for iOS OTP, plus certificates for the release build.
+
+
+4. BEFORE GOING LIVE
+--------------------
+- Deploy the backend, set the production URL in both apps, and turn off the development
+  login bypass.
+- Release signing (Android keystore, iOS certificates), Play Store / App Store listings,
+  and release SHA keys in Firebase.
+- Security: restrict the Google Maps API key and set a billing alert; rotate the database
+  password; Employees.PasswordHash in the CRM stores plain-text passwords.
+- Source control: only the customer app is in git. Recommend one repository covering
+  backend, customer app and delivery app.
+- Testing: no automated tests yet; full manual run pending
+  (login -> order -> payment -> delivery -> complete).
+
+
+5. SUGGESTED ORDER
+------------------
+1. Firebase files and settings.
+2. Delivery employee and test order, then a full end-to-end test.
+3. Razorpay keys and the in-app payment SDK.
+4. Signature and GPS in delivery confirmation.
+5. Deploy the backend to the production server.
+6. Release builds and store submission.
