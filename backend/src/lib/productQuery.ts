@@ -6,6 +6,7 @@ import type { Db } from '../db/pool';
 import { inList } from '../db/pool';
 import type { AppPrincipal } from './auth';
 import { computePrice, CUSTOMER_PRICE_EXPR, isAvailable, loadPartnerPrices, PRODUCT_PRICE_COLS, STOCK_APPLY_SQL, STOCK_EXPR, type ProductRow } from './pricing';
+import { fuzzyProductMatch } from './fuzzySearch';
 
 export type ListFilter = {
   q?: string;
@@ -43,12 +44,15 @@ export async function listProducts(dbx: Db, f: ListFilter, user: AppPrincipal | 
   if (f.q?.trim()) {
     params.q = `%${likeEscape(f.q.trim())}%`;
     params.qStart = `${likeEscape(f.q.trim())}%`;
+    const fuzzy = fuzzyProductMatch(f.q);
+    Object.assign(params, fuzzy.params);
     where.push(`(p.ProductName LIKE @q OR p.SKU LIKE @q OR p.SearchKeywords LIKE @q OR p.Tags LIKE @q
       OR p.AISearchLabels LIKE @q OR b.BrandName LIKE @q
       OR EXISTS (SELECT 1 FROM ProductVariants sv WHERE sv.ProductId = p.Id AND sv.SKU LIKE @q)
       OR EXISTS (SELECT 1 FROM ProductTags t WHERE t.ProductId = p.Id AND t.TagName LIKE @q)
       OR EXISTS (SELECT 1 FROM ProductCategories pc JOIN Category c ON c.Id = pc.CategoryId
-                 WHERE pc.ProductId = p.Id AND c.CategoryName LIKE @q))`);
+                 WHERE pc.ProductId = p.Id AND c.CategoryName LIKE @q)
+      OR ${fuzzy.sql})`);
   }
   if (f.categoryId) {
     params.cat = f.categoryId;
@@ -141,7 +145,7 @@ export function productCard(r: any, user: AppPrincipal | undefined, epp: Map<str
     ...price,
     hasVariants: Number(r.VariantCount ?? 0) > 0,
     priceFrom: Number(r.VariantCount ?? 0) > 0 && !r.SalePrice,
-    stock,
+    // Only an availability flag leaves the API — the exact quantity stays on the server.
     inStock: isAvailable(stock, 1),
     rating: r.Rating === null || r.Rating === undefined ? null : Number(r.Rating),
     reviews: Number(r.Reviews ?? 0),

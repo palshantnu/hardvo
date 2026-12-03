@@ -27,14 +27,16 @@ Run **`backend/db/temp-orders.sql`** once on the `hardvostore` database. It crea
 
 ### 1. `TempOrders` — the request header (one row per request)
 
+Keyed by **Mobile** (a pending partner's app session is still a 'customer' session, so the phone is the
+reliable key). `CustomerId` / `EmployeeId` link the eventual real order + address.
+
 | Column | Type | Null | Meaning |
 |---|---|---|---|
 | `Id` | INT IDENTITY PK | no | |
 | `RequestNumber` | NVARCHAR(30) UNIQUE | no | e.g. `REQ20261202153000-4821` |
-| `CustomerId` | INT | no | Owner id — **polymorphic like `Orders.CustomerId`**: for a partner this is `Employees.Id` |
-| `OrderByType` | NVARCHAR(20) | no | `'Employee'` (partner). Same meaning as `Orders.OrderByType` |
-| `EmployeeId` | INT | yes | Partner's `Employees.Id` (= `CustomerId`), kept explicit |
-| `AppCustomerId` | INT | yes | Partner's `Customer.Id` — used for the delivery address |
+| `Mobile` | NVARCHAR(20) | no | App user's phone — the list / lookup key |
+| `CustomerId` | INT | yes | `Customer.Id` — for the eventual order + address |
+| `EmployeeId` | INT | yes | Partner's `Employees.Id` — becomes the confirmed order's owner (`OrderByType='Employee'`) |
 | `AddressId` | INT | yes | `CustomerAddress.Id` |
 | `ContactName` | NVARCHAR(200) | yes | |
 | `ContactPhone` | NVARCHAR(20) | yes | |

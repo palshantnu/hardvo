@@ -14,7 +14,7 @@ import { z } from 'zod';
 import { db, inList, withTx, type Db } from '../db/pool';
 import { appUser, requireApp, type AppPrincipal } from '../lib/auth';
 import { badRequest, conflict, forbidden, HttpError, notFound } from '../lib/errors';
-import { resolveLines, type LineInput, type ResolvedLine } from '../lib/pricing';
+import { publicLine, resolveLines, type LineInput, type ResolvedLine } from '../lib/pricing';
 import { bestAutoCoupon, buildBill, evaluateCoupon, findCouponByCode, type AppliedCoupon, type Bill } from '../lib/bill';
 import { reserveStock, releaseStock } from '../lib/stock';
 import { addHistory, deliveryState, historyFor, orderOwner, OWNED_BY, publicHistory, tracking } from '../lib/orders';
@@ -25,6 +25,7 @@ import { cartLines, trackCart } from './cart';
 import { addressOut, ADDRESS_COLS } from './account';
 import { parse, pageQuery, round2 } from '../lib/validate';
 import { razorpayEnabled } from '../config/env';
+import { cancelRequest, createRequest, findAppRow, isRequestUser, listRequests, requestDetail, tempTablesReady } from '../lib/tempOrders';
 import {
   CANCELLABLE_STATUSES, CART_STATUS, ONLINE_PAYMENT_METHODS, ORDER_CREATED_BY_PREFIX, ORDER_NUMBER_PREFIX, ORDER_STATUS, ORDER_TYPE,
   PAYMENT_METHOD, PAYMENT_STATUS, RAZORPAY_METHOD_LABEL, UNPAID_ORDER_EXPIRY_MINUTES,
@@ -64,7 +65,7 @@ async function priceCheckout(dbx: Db, u: AppPrincipal, inputs: LineInput[], coup
 }
 
 const problemsOf = (lines: ResolvedLine[]) =>
-  lines.filter(l => l.problem).map(l => ({ productId: l.productId, variantId: l.variantId, name: l.name, problem: l.problem, stock: l.stock, requested: l.qty }));
+  lines.filter(l => l.problem).map(l => ({ productId: l.productId, variantId: l.variantId, name: l.name, problem: l.problem, requested: l.qty }));
 
 const isOnlineMethod = (m: string | null) => !!m && ONLINE_PAYMENT_METHODS.includes(m);
 const awaitingPayment = (o: { OrderStatus: string | null; PaymentStatus: string | null; PaymentMethod: string | null; OrderType: string | null }) =>
@@ -82,13 +83,14 @@ const summaryBody = z.object({
 
 ordersRouter.post('/checkout/summary', async (req, res) => {
   const u = appUser(req);
+  if (await isRequestUser(u.mobile)) throw forbidden('Your account places requests — HARDVO prices and confirms them.');
   const b = parse(summaryBody, req.body);
   const inputs = b.buyNow ? [{ ...b.buyNow, variantId: b.buyNow.variantId ?? null }] : await cartLines(db, u.customerId);
   const { lines, coupon, couponError, bill } = await priceCheckout(db, u, inputs, b.couponCode, b.deliveryTip);
   const address = b.addressId ? addressOut(await ownAddress(db, u.customerId, b.addressId)) : null;
   const problems = problemsOf(lines);
   res.json({
-    items: lines,
+    items: lines.map(publicLine),
     bill,
     coupon,
     couponError,
@@ -130,6 +132,7 @@ async function newOrderNumber(dbx: Db) {
 
 ordersRouter.post('/orders', async (req, res) => {
   const u = appUser(req);
+  if (await isRequestUser(u.mobile)) throw forbidden('Your account places requests, not paid orders. Please use "Place request".');
   const owner = orderOwner(u);
   const b = parse(placeBody, req.body);
   await ownAddress(db, u.customerId, b.addressId);
@@ -222,6 +225,55 @@ ordersRouter.post('/orders', async (req, res) => {
     bill: created.bill,
     payment: rzp ? checkoutPayload(rzp) : null,
   });
+});
+
+// ---------------------------------------------------------------------------
+// Request orders (non-customer roles) — no price, no payment. HARDVO prices & confirms them (TempOrders).
+// ---------------------------------------------------------------------------
+const requestBody = z.object({
+  addressId: z.number().int().positive().optional(),
+  contactName: z.string().trim().max(200).optional(),
+  contactPhone: z.string().trim().regex(/^[0-9+\-\s]{10,20}$/).optional(),
+  note: z.string().trim().max(1000).optional(),
+});
+
+ordersRouter.post('/orders/request', async (req, res) => {
+  const u = appUser(req);
+  const appRow = await findAppRow(db, u.mobile);
+  if (!appRow) throw forbidden('Request orders are for partner / AoA-RWA / contractor accounts.');
+  if (!(await tempTablesReady())) throw badRequest('Request orders are not enabled yet. Please try again shortly.');
+  const b = parse(requestBody, req.body);
+  if (b.addressId) await ownAddress(db, u.customerId, b.addressId);
+  const inputs = await cartLines(db, u.customerId);
+  if (inputs.length === 0) throw badRequest('Your cart is empty');
+  const created = await createRequest({
+    mobile: u.mobile,
+    customerId: u.customerId,
+    employeeId: appRow.employeeId,
+    addressId: b.addressId ?? null,
+    contactName: b.contactName ?? null,
+    contactPhone: b.contactPhone ?? null,
+    note: b.note ?? null,
+    items: inputs.map(i => ({ productId: i.productId, variantId: i.variantId ?? null, qty: i.qty })),
+  });
+  await db.exec(`DELETE FROM Cart WHERE UserId = @cid`, { cid: u.customerId });
+  res.status(201).json({ request: { id: created.id, requestNumber: created.requestNumber, status: 'Order Placed' } });
+});
+
+ordersRouter.get('/orders/request/:id', async (req, res) => {
+  const u = appUser(req);
+  const { id } = parse(z.object({ id: z.coerce.number().int().positive() }), req.params);
+  const r = await requestDetail(u.mobile, id);
+  if (!r) throw notFound('Request not found');
+  res.json(r);
+});
+
+ordersRouter.post('/orders/request/:id/cancel', async (req, res) => {
+  const u = appUser(req);
+  const { id } = parse(z.object({ id: z.coerce.number().int().positive() }), req.params);
+  const ok = await cancelRequest(u.mobile, id);
+  if (!ok) throw conflict('This request can no longer be cancelled');
+  res.json({ ok: true, status: 'Cancelled' });
 });
 
 /**
@@ -396,18 +448,23 @@ ordersRouter.get('/orders', async (req, res) => {
         lineParams,
       )
     : [];
+  // Non-customer roles: their open "request" orders (no price) show first, above any confirmed orders.
+  const reqItems = page === 1 ? await listRequests(u.mobile) : [];
   res.json({
     page,
     pageSize,
-    total: rows[0]?.total ?? 0,
-    items: rows.map(({ total, ...r }) => ({
-      ...r,
-      totalAmount: Number(r.totalAmount),
-      productDiscount: Number(r.productDiscount),
-      couponDiscount: Number(r.couponDiscount),
-      deliveryCharge: Number(r.deliveryCharge),
-      lines: lines.filter(l => l.orderId === r.id).map(({ orderId, ...l }) => ({ ...l, price: Number(l.price) })),
-    })),
+    total: (rows[0]?.total ?? 0) + reqItems.length,
+    items: [
+      ...reqItems,
+      ...rows.map(({ total, ...r }) => ({
+        ...r,
+        totalAmount: Number(r.totalAmount),
+        productDiscount: Number(r.productDiscount),
+        couponDiscount: Number(r.couponDiscount),
+        deliveryCharge: Number(r.deliveryCharge),
+        lines: lines.filter(l => l.orderId === r.id).map(({ orderId, ...l }) => ({ ...l, price: Number(l.price) })),
+      })),
+    ],
   });
 });
 

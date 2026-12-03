@@ -1,4 +1,17 @@
-This is a new [**React Native**](https://reactnative.dev) project, bootstrapped using [`@react-native-community/cli`](https://github.com/react-native-community/cli).
+HARDVO Delivery is the rider app for the HARDVO platform. The current client review build runs in offline demo mode so the design and delivery flow can be reviewed without connecting to the backend or Firebase.
+
+## Client demo build
+
+- Login accepts any valid 10-digit Indian mobile number and any 6-digit code.
+- Demo orders are supplied locally. Accept an order, mark it picked up, start delivery, then confirm with OTP `1234` and a photo.
+- Complete the order to move it into the Completed tab. Demo order changes remain in memory and reset when the app restarts.
+- API client and Firebase OTP code remain in the project for resuming the backend integration. `src/config.ts` has `DEMO_MODE`; set it to `false` when the live integration is ready and configure the backend URL and Firebase app credentials.
+
+Build a debug APK from `android/` with `./gradlew :app:assembleDebug`. The APK is written to `android/app/build/outputs/apk/debug/app-debug.apk`.
+
+## Local development
+
+Install dependencies with `npm install`, then run `npm start` to start Metro. Use `npm run android` to install on a connected Android device or emulator.
 
 # Getting Started
 

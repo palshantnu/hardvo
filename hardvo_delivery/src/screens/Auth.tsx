@@ -2,7 +2,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import { errorMessage, login, Session } from '../api';
-import { DEV_OTP_BYPASS } from '../config';
+import { DEMO_MODE, DEV_OTP_BYPASS } from '../config';
 import { clearOtpSession, confirmOtp, onAutoVerified, otpEnabled, sendOtp as sendSms } from '../otp';
 import { C } from '../theme';
 import { Button, Screen, T, useKeyboardHeight } from '../ui';
@@ -15,7 +15,7 @@ export function LoginScreen({ onLoggedIn }: { onLoggedIn: (s: Session) => void }
   const [error, setError] = useState('');
   const [secs, setSecs] = useState(0);
   // Development fallback only while the Firebase config file is missing from the build.
-  const bypass = DEV_OTP_BYPASS && !otpEnabled();
+  const bypass = DEMO_MODE || (DEV_OTP_BYPASS && !otpEnabled());
   const kb = useKeyboardHeight();
   const scroll = useRef<React.ComponentRef<typeof ScrollView>>(null);
 
@@ -37,7 +37,7 @@ export function LoginScreen({ onLoggedIn }: { onLoggedIn: (s: Session) => void }
       setError('OTP service is not configured yet. Contact HARDVO support.');
       return;
     }
-    if (otpEnabled()) {
+    if (!DEMO_MODE && otpEnabled()) {
       setBusy(true);
       try {
         await sendSms(phone);
@@ -74,7 +74,7 @@ export function LoginScreen({ onLoggedIn }: { onLoggedIn: (s: Session) => void }
   const finishRef = useRef(finish);
   finishRef.current = finish;
   useEffect(() => {
-    if (step !== 'otp' || !otpEnabled()) return;
+    if (DEMO_MODE || step !== 'otp' || !otpEnabled()) return;
     return onAutoVerified(phone, token => {
       setBusy(true);
       finishRef.current(token).catch(e => {
@@ -97,6 +97,7 @@ export function LoginScreen({ onLoggedIn }: { onLoggedIn: (s: Session) => void }
           <View>
             <Text style={st.brand}>HARDVO</Text>
             <Text style={T.muted}>Delivery Partner</Text>
+            {DEMO_MODE ? <Text style={{ color: C.yellow, fontSize: 11, fontWeight: '800', marginTop: 4 }}>DEMO MODE · API AND OTP OFFLINE</Text> : null}
           </View>
         </View>
 
@@ -138,7 +139,7 @@ export function LoginScreen({ onLoggedIn }: { onLoggedIn: (s: Session) => void }
                 autoFocus
                 style={[st.inputRow, st.otp]}
               />
-              {bypass ? <Text style={[T.muted, { marginTop: 8 }]}>Development build without Firebase: any 6-digit code works.</Text> : null}
+              {DEMO_MODE ? <Text style={[T.muted, { marginTop: 8 }]}>Design preview: enter any 6-digit code.</Text> : bypass ? <Text style={[T.muted, { marginTop: 8 }]}>Development build without Firebase: any 6-digit code works.</Text> : null}
               <Text style={[T.muted, { marginTop: 14 }]}>
                 {secs > 0 ? (
                   `Didn't get it? Resend in 00:${String(secs).padStart(2, '0')}`
@@ -154,7 +155,7 @@ export function LoginScreen({ onLoggedIn }: { onLoggedIn: (s: Session) => void }
         </View>
 
         {step === 'phone' ? (
-          <Button title="Send OTP" disabled={!validPhone} loading={busy} onPress={sendOtp} />
+          <Button title={DEMO_MODE ? 'Continue' : 'Send OTP'} disabled={!validPhone} loading={busy} onPress={sendOtp} />
         ) : (
           <Button title="Verify & log in" disabled={otp.length !== 6} loading={busy} onPress={verify} />
         )}

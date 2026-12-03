@@ -3,6 +3,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import { Alert, Image, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import { Asset, ImagePickerResponse, launchCamera, launchImageLibrary } from 'react-native-image-picker';
 import { confirmDelivery, errorMessage, Photo } from '../api';
+import { DEMO_MODE } from '../config';
 import { C, rupee } from '../theme';
 import { Button, Card, Header, Screen, T, useKeyboardHeight, useNav } from '../ui';
 
@@ -55,7 +56,7 @@ export function ConfirmScreen({ id, orderNumber, amountToCollect }: { id: number
       <ScrollView ref={scroll} keyboardShouldPersistTaps="handled" contentContainerStyle={{ padding: 16, gap: 12, paddingBottom: 24 + kb }}>
         <Card>
           <Text style={T.label}>1 · Customer OTP</Text>
-          <Text style={[T.muted, { marginTop: 6 }]}>Ask the customer for the 4-digit delivery code shown in their HARDVO app under Order details.</Text>
+          <Text style={[T.muted, { marginTop: 6 }]}>{DEMO_MODE ? 'Demo code: enter 1234 to confirm this delivery.' : 'Ask the customer for the 4-digit delivery code shown in their HARDVO app under Order details.'}</Text>
           <TextInput
             value={otp}
             onChangeText={t => setOtp(t.replace(/\D/g, '').slice(0, 4))}

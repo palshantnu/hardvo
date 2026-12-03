@@ -24,7 +24,27 @@ async function banners() {
             SliderImage AS image, ButtonText AS buttonText, ButtonLink AS buttonLink
      FROM WebsiteSliders WHERE IsActive = 1 ORDER BY DisplayOrder, SliderId`,
   );
-  if (rows.length) return rows.map(r => ({ ...r, link: { type: 'offers' as const } }));
+  if (rows.length) {
+    const categories = await db.query<{ id: number; name: string; slug: string | null }>(
+      `SELECT Id AS id, CategoryName AS name, CategorySlug AS slug FROM Category WHERE ISNULL(Status, 1) = 1`,
+    );
+    return rows.map(r => {
+      const target = String(r.buttonLink ?? '').trim();
+      const normalized = target.toLowerCase().replace(/^https?:\/\/[^/]+/i, '').replace(/^\/+|\/+$/g, '');
+      const idMatch = normalized.match(/(?:category|cat)(?:\/|=|:)(\d+)/i) ?? normalized.match(/[?&]categoryId=(\d+)/i);
+      const parts = normalized.split(/[/?#=&]/).filter(Boolean);
+      const slug = parts[parts.length - 1]?.replace(/\.aspx?$/i, '');
+      const category = idMatch
+        ? categories.find(c => c.id === Number(idMatch[1]))
+        : categories.find(c => [c.slug, c.name].some(v => v && v.toLowerCase().replace(/[^a-z0-9]+/g, '-') === slug?.replace(/[^a-z0-9]+/g, '-')));
+      const link = category
+        ? { type: 'category' as const, categoryId: category.id }
+        : /offer|coupon|deal|discount/i.test(target)
+          ? { type: 'offers' as const }
+          : { type: 'all' as const };
+      return { ...r, link };
+    });
+  }
   return WEBSITE_BANNERS;
 }
 
@@ -43,6 +63,36 @@ const homeCategories = () =>
      FROM Category WHERE ISNULL(Status, 1) = 1 ORDER BY CategoryName`,
   );
 
+/**
+ * Top Selling: real best-sellers from completed (Delivered) orders in the last 30 days.
+ * No duplicates (grouped by product) and out-of-stock items are hidden.
+ */
+async function topSelling(user: Parameters<typeof productCard>[1]) {
+  const rows = await db.query<any>(
+    `WITH sales AS (
+       SELECT oi.ProductId, SUM(ISNULL(oi.Qty, 0)) AS Sold
+       FROM OrderItems oi JOIN Orders o ON o.Id = oi.OrderId
+       WHERE o.OrderStatus = 'Delivered'
+         AND COALESCE((SELECT MAX(h.CreatedDate) FROM OrderStatusHistory h WHERE h.OrderId = o.Id AND h.Status = 'Delivered'), o.OrderDate)
+             >= DATEADD(DAY, -30, GETDATE())
+       GROUP BY oi.ProductId
+     )
+     SELECT TOP 20 ${PRODUCT_PRICE_COLS}, pv.VariantCount, pv.MinVariantPrice, ${CUSTOMER_PRICE_EXPR} AS ListPrice, ${STOCK_EXPR} AS Stock,
+            COALESCE(NULLIF(p.MainImage, ''), (SELECT TOP 1 i.ImageUrl FROM ProductImages i WHERE i.ProductId = p.Id ORDER BY ISNULL(i.IsDefault, 0) DESC, i.Id)) AS CardImage,
+            0 AS Reviews, sl.Sold
+     FROM sales sl JOIN Products p ON p.Id = sl.ProductId LEFT JOIN Brands b ON b.Id = p.BrandId
+     ${STOCK_APPLY_SQL}
+     WHERE ISNULL(p.Status, 1) = 1
+     ORDER BY sl.Sold DESC, p.Id DESC`,
+  );
+  const epp = await loadPartnerPrices(db, user, rows.map(r => r.Id));
+  // Hide out-of-stock and price-on-request items from the best-sellers rail.
+  return rows
+    .map(r => productCard(r, user, epp))
+    .filter(c => c.inStock && (Number(c.price ?? 0) > 0 || c.hasVariants))
+    .slice(0, 12);
+}
+
 /** Shop by brand: active brands with a logo first (like the website's brand strip). */
 const brands = () =>
   db.query(
@@ -55,11 +105,12 @@ const brands = () =>
 /** GET /home — everything the home screen needs in one call. */
 homeRouter.get('/', async (req, res) => {
   const user = req.user?.kind === 'app' ? req.user : undefined;
-  const [b, cats, o, br, featured, ...sections] = await Promise.all([
+  const [b, cats, o, br, top, featured, ...sections] = await Promise.all([
     banners(),
     homeCategories(),
     offers(),
     brands(),
+    topSelling(user),
     listProducts(db, { featured: true, sort: 'popular', pageSize: 10, pricedOnly: true, inStockFirst: true }, user),
     ...HOME_SECTIONS.map(s =>
       listProducts(db, { categoryId: s.categoryId, subCategoryId: s.subCategoryId, sort: s.sort, pageSize: 10, pricedOnly: true, inStockFirst: true }, user),
@@ -70,6 +121,7 @@ homeRouter.get('/', async (req, res) => {
     categories: cats,
     offers: o,
     brands: br,
+    topSelling: top,
     sections: HOME_SECTIONS.map((s, i) => ({
       key: s.key,
       title: s.title,

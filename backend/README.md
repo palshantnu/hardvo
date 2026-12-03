@@ -22,6 +22,22 @@ npm run dev               # http://localhost:4000  (GET /health checks the DB co
 
 Docker: `docker build -t hardvo-backend . && docker run --env-file .env -p 4000:4000 hardvo-backend`
 
+## Custom Python photo search
+
+`POST /search/image` forwards the uploaded photo to the FastAPI service in [`python_vision/`](python_vision/). The service uses the open source BLIP image-captioning model on CPU and returns a short caption; the Node API uses that caption with the existing product text search. No OpenAI key is needed. The model downloads on first startup and stays loaded for later requests.
+
+Install and start the vision service from `backend/python_vision`:
+
+```bash
+python -m venv .venv
+# Activate .venv, then:
+pip install -r requirements.txt
+set HARDVO_VISION_TOKEN=replace-with-a-random-secret-of-at-least-24-characters
+uvicorn app:app --host 127.0.0.1 --port 8001
+```
+
+On macOS/Linux, use `export HARDVO_VISION_TOKEN=...` instead of `set`. Set the same secret in the Node backend's `PYTHON_VISION_TOKEN`, and set `PYTHON_VISION_URL` to the private URL reachable by the Node service. Keep the Python port private. Since production currently runs Node under Plesk/iisnode, deploy this Python ASGI service on a host/runtime that can keep it running and allow the Node backend to reach it. Photo search remains unavailable until both settings are configured.
+
 ## Configuration you must provide
 
 | Item | Why |
@@ -59,7 +75,7 @@ Codes the app should handle: `UNAUTHORIZED` (log in again), `PRICE_CHANGED` / `C
 - **Partner price:** `EmployeeProductPrice` (variant, then product), then `ProductVariants.EmployeePrice`, then `Products.PartnerPrice`, then `Products.EmployeePrice`, then the customer price. It is never higher than the customer price.
 - **Stock:** variants use `ProductVariants.Quantity`. Products without variants use the latest `Inventory.BalanceQty` per warehouse. Products with no stock records at all are treated as available.
 - **Placing an order:** the variant `Quantity` is reduced and an `Inventory` "Sale" row is written, in one transaction with the order. Cancelling, or an unpaid online order expiring after 30 minutes, reverses it.
-- **Bill:** prices include GST, and `gstIncluded` is the tax portion. Delivery costs ₹30 and is free from ₹999. Coupons apply every rule in the `Coupons` table plus the user, product and category restrictions.
+- **Bill:** prices include GST, and `gstIncluded` is the tax portion. Delivery uses `DELIVERY_FEE` (defaults to ₹40) and is free from `FREE_DELIVERY_AT` (defaults to ₹999). Coupons apply every rule in the `Coupons` table plus the user, product and category restrictions.
 - **Values written match the live CRM and website:**
   - App orders are typed `Online (App)`, with numbers `HVO` + 18 digits.
   - `OrderStatus`: `Order Placed` → `Confirmed` → (`Processing` → `At Warehouse`) → `Out For Delivery` → `Delivered`, or `Cancelled`. Unpaid online orders stay `Pending`.

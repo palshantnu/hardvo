@@ -2,16 +2,18 @@
  * Catalog (13–19), Pricing (20–21), Text Search (22–24), Image Search (25–27), 3D Store (28–31 read side).
  */
 import { Router } from 'express';
+import rateLimit from 'express-rate-limit';
 import multer from 'multer';
 import { z } from 'zod';
 import { db } from '../db/pool';
 import { optionalApp } from '../lib/auth';
-import { notConfigured, notFound } from '../lib/errors';
+import { badRequest, HttpError, notConfigured, notFound } from '../lib/errors';
 import { computePrice, isAvailable, inventoryStock, loadPartnerPrices, PRODUCT_PRICE_COLS, VARIANT_COLS, variantLabel, type ProductRow, type VariantRow } from '../lib/pricing';
 import { listProducts, type ListFilter } from '../lib/productQuery';
 import { parse, pageQuery } from '../lib/validate';
-import { env } from '../config/env';
+import { env, imageSearchEnabled } from '../config/env';
 import { htmlToText } from '../lib/text';
+import { fuzzyProductMatch } from '../lib/fuzzySearch';
 import { STORE_3D_SECTIONS } from '../config/constants';
 
 export const catalogRouter = Router();
@@ -123,8 +125,13 @@ catalogRouter.get('/search/filters', async (_req, res) => {
 catalogRouter.get('/search/suggest', async (req, res) => {
   const { q } = parse(z.object({ q: z.string().trim().min(1).max(100) }), req.query);
   const like = `${q.replace(/[\[%_]/g, m => `[${m}]`)}%`;
+  const fuzzy = fuzzyProductMatch(q, 'suggestFuzzy');
   const [products, brands, categories] = await Promise.all([
-    db.query(`SELECT TOP 8 Id AS id, ProductName AS name FROM Products WHERE ISNULL(Status, 1) = 1 AND (ProductName LIKE @l OR SKU LIKE @l) ORDER BY SearchPriority DESC, ProductName`, { l: like }),
+    db.query(`SELECT TOP 8 p.Id AS id, p.ProductName AS name FROM Products p
+              LEFT JOIN Brands b ON b.Id = p.BrandId
+              WHERE ISNULL(p.Status, 1) = 1 AND (p.ProductName LIKE @l OR p.SKU LIKE @l
+                    OR ${fuzzy.sql})
+              ORDER BY CASE WHEN p.ProductName LIKE @l THEN 0 ELSE 1 END, p.SearchPriority DESC, p.ProductName`, { l: like, ...fuzzy.params }),
     db.query(`SELECT TOP 5 Id AS id, BrandName AS name FROM Brands WHERE Status = 1 AND BrandName LIKE @l ORDER BY BrandName`, { l: like }),
     db.query(`SELECT TOP 5 Id AS id, CategoryName AS name FROM Category WHERE ISNULL(Status, 1) = 1 AND CategoryName LIKE @l ORDER BY CategoryName`, { l: like }),
   ]);
@@ -135,9 +142,42 @@ catalogRouter.get('/search/suggest', async (req, res) => {
 // Image search (25–27)
 // ---------------------------------------------------------------------------
 const imageUpload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 8 * 1024 * 1024 } });
-catalogRouter.post('/search/image', imageUpload.single('image'), async () => {
-  // Products.ProductEmbedding / AISearchLabels exist, but no vision provider has been chosen yet.
-  throw notConfigured('Image search is not configured yet. Choose a vision/embedding provider to enable it.');
+const imageSearchLimiter = rateLimit({ windowMs: 60_000, limit: 15, standardHeaders: 'draft-8', legacyHeaders: false });
+catalogRouter.post('/search/image', imageSearchLimiter, imageUpload.single('image'), async (req, res) => {
+  const image = req.file;
+  if (!image) throw badRequest('Choose a photo to search.');
+  if (!['image/jpeg', 'image/png', 'image/webp'].includes(image.mimetype)) {
+    throw badRequest('Use a JPG, PNG or WebP photo.');
+  }
+  if (!imageSearchEnabled) {
+    throw notConfigured('Photo search is not available yet. Please try text search instead.');
+  }
+
+  let upstream: Response;
+  try {
+    const form = new FormData();
+    form.append('image', new Blob([new Uint8Array(image.buffer)], { type: image.mimetype }), image.originalname || 'photo');
+    upstream = await fetch(`${env.PYTHON_VISION_URL!.replace(/\/$/, '')}/caption`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${env.PYTHON_VISION_TOKEN}` },
+      signal: AbortSignal.timeout(60_000),
+      body: form,
+    });
+  } catch {
+    throw new HttpError(502, 'VISION_UNAVAILABLE', 'Photo search is temporarily unavailable. Please try again.');
+  }
+  if (!upstream.ok) {
+    // Do not return service error details or the submitted image to the client.
+    console.error(`[POST /search/image] Python vision service returned ${upstream.status}`);
+    throw new HttpError(502, 'VISION_UNAVAILABLE', 'Photo search is temporarily unavailable. Please try again.');
+  }
+
+  const result: any = await upstream.json().catch(() => null);
+  const query = typeof result?.query === 'string' ? result.query.trim().replace(/^['"`]|['"`]$/g, '').trim().slice(0, 120) : '';
+  if (!query) {
+    throw badRequest('We could not identify a product in that photo. Try a clearer photo.');
+  }
+  res.json({ query });
 });
 
 // ---------------------------------------------------------------------------
@@ -209,9 +249,8 @@ catalogRouter.get('/products/:idOrSlug', async (req, res) => {
     specs,
     tags: tags.map(t => t.TagName),
     ...computePrice(p, null, user, epp),
-    stock: productStock,
+    // Availability flag only — the exact quantity is kept internal (never sent to the app).
     inStock: isAvailable(productStock, 1),
-    lowStock: productStock !== null && p.LowStockAlert ? productStock <= p.LowStockAlert : false,
     variants: variants.map(v => {
       const stock = Number(v.Quantity ?? 0);
       return {
@@ -224,7 +263,6 @@ catalogRouter.get('/products/:idOrSlug', async (req, res) => {
         sku: v.SKU,
         images: variantImages.filter(i => i.VariantId === v.Id).map(i => i.ImageUrl),
         ...computePrice(p, v, user, epp),
-        stock,
         inStock: stock > 0,
       };
     }),

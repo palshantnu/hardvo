@@ -1,5 +1,8 @@
 import { Platform } from 'react-native';
 
+/** Client delivery build is in offline demo mode until the backend rollout is resumed. */
+export const DEMO_MODE = true;
+
 /**
  * Backend base URL (same backend as the customer app: HARDVO/backend).
  * - Real phone: DEV_HOST = the Mac's Wi-Fi IP (ipconfig getifaddr en0), backend started with HOST=0.0.0.0.

@@ -6,7 +6,7 @@ import { z } from 'zod';
 import { db, type Db } from '../db/pool';
 import { appUser, requireApp, type AppPrincipal } from '../lib/auth';
 import { badRequest, conflict, notFound } from '../lib/errors';
-import { resolveLines, type LineInput } from '../lib/pricing';
+import { publicLine, resolveLines, type LineInput } from '../lib/pricing';
 import { bestAutoCoupon, buildBill } from '../lib/bill';
 import { CART_CUSTOMER_TYPE, CART_STATUS } from '../config/constants';
 import { parse } from '../lib/validate';
@@ -51,7 +51,7 @@ async function cartView(u: AppPrincipal) {
   const lines = await resolveLines(db, await cartLines(db, u.customerId), u);
   const autoCoupon = await bestAutoCoupon(db, u, lines);
   return {
-    items: lines,
+    items: lines.map(publicLine),
     hasProblems: lines.some(l => l.problem),
     bill: buildBill(lines, autoCoupon),
   };
@@ -84,8 +84,8 @@ cartRouter.post('/items', async (req, res) => {
   if (line.problem === 'PRODUCT_UNAVAILABLE' || line.problem === 'VARIANT_UNAVAILABLE') throw notFound('This product is no longer available');
   if (line.problem === 'VARIANT_REQUIRED') throw badRequest('Please select a variant / size');
   if (line.problem === 'NO_PRICE') throw conflict('This product is not available for sale right now');
-  if (line.problem === 'OUT_OF_STOCK') throw conflict('Out of stock', { stock: 0 });
-  if (line.problem === 'INSUFFICIENT_STOCK') throw conflict(`Only ${line.stock} left in stock`, { stock: line.stock });
+  if (line.problem === 'OUT_OF_STOCK') throw conflict('Out of stock');
+  if (line.problem === 'INSUFFICIENT_STOCK') throw conflict('Requested quantity is not available; reduce the quantity and try again.');
 
   if (existing) {
     await db.exec(`UPDATE Cart SET Quantity = @q, UpdatedDate = GETDATE() WHERE Id = @id`, { q: newQty, id: existing.Id });
@@ -125,7 +125,7 @@ cartRouter.patch('/items/:cartId', async (req, res) => {
   if (qty > row.Quantity) {
     const [line] = await resolveLines(db, [{ productId: row.ProductId, variantId: row.ProductVariantId, qty }], u);
     if (line.problem === 'INSUFFICIENT_STOCK' || line.problem === 'OUT_OF_STOCK')
-      throw conflict(`Only ${line.stock ?? 0} left in stock`, { stock: line.stock });
+      throw conflict('Requested quantity is not available; reduce the quantity and try again.');
   }
   await db.exec(`UPDATE Cart SET Quantity = @q, UpdatedDate = GETDATE() WHERE Id = @id`, { q: qty, id: row.Id });
   await trackCart(db, req, u.customerId, row.ProductId, row.ProductVariantId, qty, CART_STATUS.IN_CART);
@@ -159,6 +159,6 @@ cartRouter.post('/validate', async (req, res) => {
   res.json({
     ok: lines.length > 0 && !lines.some(l => l.problem),
     empty: lines.length === 0,
-    problems: lines.filter(l => l.problem).map(l => ({ cartId: l.cartId, productId: l.productId, variantId: l.variantId, name: l.name, problem: l.problem, stock: l.stock, requested: l.qty })),
+    problems: lines.filter(l => l.problem).map(l => ({ cartId: l.cartId, productId: l.productId, variantId: l.variantId, name: l.name, problem: l.problem, requested: l.qty })),
   });
 });

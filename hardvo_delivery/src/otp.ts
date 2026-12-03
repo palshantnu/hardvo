@@ -10,6 +10,7 @@
 import { getApps } from '@react-native-firebase/app';
 import { getAuth, getIdToken, onAuthStateChanged, signInWithPhoneNumber, signOut } from '@react-native-firebase/auth';
 import { ApiError } from './api';
+import { DEMO_MODE } from './config';
 
 type Confirmation = Awaited<ReturnType<typeof signInWithPhoneNumber>>;
 
@@ -57,6 +58,7 @@ function friendly(e: any): OtpError {
 
 /** Sends (or re-sends) the SMS code to a 10-digit Indian mobile. */
 export async function sendOtp(phone10: string) {
+  if (DEMO_MODE) return;
   try {
     confirmation = await signInWithPhoneNumber(getAuth(), e164(phone10));
     confirmationFor = phone10;
@@ -73,6 +75,7 @@ async function autoVerifiedToken(phone10: string) {
 
 /** Checks the code the user typed; returns the Firebase ID token for the backend. */
 export async function confirmOtp(phone10: string, code: string): Promise<string> {
+  if (DEMO_MODE) throw new OtpError('Firebase OTP is disabled in the offline demo.');
   const already = await autoVerifiedToken(phone10);
   if (already) return already;
   if (!confirmation || confirmationFor !== phone10) throw new OtpError('This OTP has expired. Tap "Resend OTP".');
@@ -91,6 +94,7 @@ export async function confirmOtp(phone10: string, code: string): Promise<string>
 
 /** Android can verify the number without the user typing the code — fires once with the ID token. */
 export function onAutoVerified(phone10: string, cb: (idToken: string) => void) {
+  if (DEMO_MODE) return () => {};
   let done = false;
   return onAuthStateChanged(getAuth(), u => {
     if (done || !u || !sameNumber(u.phoneNumber, phone10)) return;
@@ -103,5 +107,5 @@ export function onAutoVerified(phone10: string, cb: (idToken: string) => void) {
 export async function clearOtpSession() {
   confirmation = null;
   confirmationFor = '';
-  if (otpEnabled() && getAuth().currentUser) await signOut(getAuth()).catch(() => {});
+  if (!DEMO_MODE && otpEnabled() && getAuth().currentUser) await signOut(getAuth()).catch(() => {});
 }

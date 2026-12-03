@@ -54,6 +54,9 @@ const schema = z.object({
 
   /** Google Maps Platform key (Places autocomplete/details, Geocoding, Static Maps). Used only by /geo. */
   GOOGLE_MAPS_API_KEY: z.string().optional(),
+  /** Private Python image-caption service used by POST /search/image. */
+  PYTHON_VISION_URL: z.string().url().optional(),
+  PYTHON_VISION_TOKEN: z.preprocess(v => (v === '' ? undefined : v), z.string().min(24).optional()),
   /** Search bias centre "lat,lng" + radius (m): Noida / Greater Noida. */
   MAPS_BIAS_CENTER: z.string().default('28.5355,77.3910'),
   MAPS_BIAS_RADIUS: z.coerce.number().default(30000),
@@ -84,5 +87,6 @@ export const devBypass = env.AUTH_DEV_BYPASS && !isProd;
 /** Test-code login (any number) is on while AUTH_TEST_OTP is set to at least 6 characters. */
 export const testLoginEnabled = env.AUTH_TEST_OTP.length >= 6;
 export const mapsEnabled = Boolean(env.GOOGLE_MAPS_API_KEY);
+export const imageSearchEnabled = Boolean(env.PYTHON_VISION_URL && env.PYTHON_VISION_TOKEN);
 export const firebaseEnabled = Boolean(env.FIREBASE_PROJECT_ID || env.FIREBASE_SERVICE_ACCOUNT_PATH);
 export const razorpayEnabled = Boolean(env.RAZORPAY_KEY_ID && env.RAZORPAY_KEY_SECRET);

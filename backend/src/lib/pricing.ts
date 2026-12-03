@@ -185,6 +185,13 @@ export type ResolvedLine = {
   problem?: 'PRODUCT_UNAVAILABLE' | 'VARIANT_UNAVAILABLE' | 'VARIANT_REQUIRED' | 'OUT_OF_STOCK' | 'INSUFFICIENT_STOCK' | 'NO_PRICE';
 } & Price & { lineTotal: number; lineMrp: number };
 
+/** Remove server-only inventory counts before returning resolved cart lines to customers. */
+export function publicLine(line: ResolvedLine) {
+  const { stock: _serverOnlyStock, ...safe } = line;
+  void _serverOnlyStock;
+  return safe;
+}
+
 export const variantLabel = (v: VariantRow | null) =>
   v ? [v.VariantName, v.VariantValue, v.Color, v.Size].filter(Boolean).join(' · ') || null : null;
 
