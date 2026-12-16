@@ -13,7 +13,7 @@ import { errorMessage, ApiError } from '../api/client';
 import { useStore } from '../store';
 import { C } from '../theme';
 import { Chip } from '../ui';
-import { destroyVoiceSearch, startVoiceSearch, stopVoiceSearch, voiceSearchEvents, type VoiceError, type VoiceResult } from '../voiceSearch';
+import { cleanVoiceQuery, destroyVoiceSearch, startVoiceSearch, stopVoiceSearch, voiceSearchEvents, type VoiceError, type VoiceResult } from '../voiceSearch';
 import { notify } from '../notify';
 
 type Suggestion = { kind: 'product' | 'brand' | 'category'; id: string; name: string };
@@ -62,8 +62,10 @@ export function SearchScreen() {
       if (event.isFinal) {
         setVoiceListening(false);
         setVoiceTranscript('');
-        setQ(transcript);
-        storeActions.current.pushRecent(transcript.toLowerCase());
+        // Pull the product keyword out of the spoken sentence ("bhaiya tape hain kya" -> "tape") and search that.
+        const query = cleanVoiceQuery(transcript);
+        setQ(query);
+        storeActions.current.pushRecent(query.toLowerCase());
       } else {
         setVoiceTranscript(transcript);
       }

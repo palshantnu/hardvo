@@ -506,7 +506,7 @@ function useQuote(lines: CartLine[], buyNow?: string) {
 
 export function CheckoutScreen() {
   const nav = useNav();
-  const { address, contact, setContact, priceOf, addresses, refreshAddresses } = useStore();
+  const { address, contact, setContact, priceOf, addresses, refreshAddresses, isPartner, requestMode } = useStore();
   const { lines, buyNow, setQ } = useCheckoutLines();
   const [name, setName] = useState(contact.name);
   const [phone, setPhone] = useState(contact.phone);
@@ -634,6 +634,14 @@ export function CheckoutScreen() {
               </Text>
             ))}
           </Card>
+        )}
+
+        {/* Coupon — apply right here before paying (same flow as the cart). Partners get net rates, so no coupon. */}
+        {!isPartner && !requestMode && (
+          <>
+            <SectionLabel style={{ marginTop: 24, marginBottom: 10 }}>HAVE A COUPON?</SectionLabel>
+            <CouponBox itemTotal={b.itemTotal} discount={b.coupon} />
+          </>
         )}
 
         {/* 39 · Price summary */}

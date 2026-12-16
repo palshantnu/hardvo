@@ -30,3 +30,50 @@ export async function startVoiceSearch() {
 
 export const stopVoiceSearch = () => native?.stopListening();
 export const destroyVoiceSearch = () => native?.destroy();
+
+/**
+ * Conversational filler / stop words to drop from a spoken query (Hinglish + English), so a sentence like
+ * "bhaiya tape hain kya" becomes just "tape" before searching.
+ */
+const STOP = new Set([
+  'bhaiya', 'bhai', 'bhaai', 'ji', 'yaar', 'yr', 'suno', 'sun', 'arre', 'are', 'accha', 'acha', 'achha',
+  'hello', 'hi', 'haan', 'han', 'ha', 'haanji',
+  'kya', 'hai', 'hain', 'he', 'ho', 'h', 'hoga', 'hogi', 'hona', 'honge',
+  'chahiye', 'chaiye', 'chahie', 'mangta', 'manga', 'milega', 'milegi', 'milta', 'available',
+  'dikhao', 'dikha', 'dikhaiye', 'dekhna', 'dekho', 'batao', 'bata', 'bataiye', 'dedo', 'de', 'do', 'dena', 'dedena',
+  'mujhe', 'muje', 'mereko', 'mere', 'liye', 'ko', 'ka', 'ke', 'ki', 'se', 'me', 'mein', 'par', 'pe', 'pr',
+  'ye', 'yeh', 'wo', 'woh', 'is', 'us', 'ek', 'koi', 'kuch', 'thoda', 'zara', 'jara',
+  'please', 'plz', 'pls', 'i', 'want', 'need', 'you', 'have', 'got', 'any', 'some', 'a', 'an', 'the', 'show', 'for', 'of', 'are',
+  'price', 'rate', 'kitne', 'kitna', 'kaise',
+]);
+
+/** Common Hindi / spoken hardware words → the English word the catalogue actually uses. */
+const SYNONYMS: Record<string, string> = {
+  nal: 'tap', nall: 'tap', nul: 'tap', tooti: 'tap', toti: 'tap', tuti: 'tap',
+  batti: 'bulb', bati: 'bulb',
+  taar: 'wire', tar: 'wire',
+  paana: 'spanner', pana: 'spanner', panna: 'spanner',
+  pech: 'screw', pecha: 'screw', pecc: 'screw',
+  kabza: 'hinge', kabja: 'hinge',
+  taala: 'lock', tala: 'lock',
+  paip: 'pipe',
+  rangai: 'paint', rang: 'paint',
+};
+
+/**
+ * Pulls the product keyword(s) out of a spoken sentence.
+ *  "bhaiya tape hain kya"  -> "tape"
+ *  "nal hai kya"           -> "tap"
+ *  "mujhe 15 mm pipe chahiye" -> "15 mm pipe"
+ * Falls back to the raw text if nothing meaningful is left.
+ */
+export function cleanVoiceQuery(raw: string): string {
+  const words = (raw || '')
+    .toLowerCase()
+    .replace(/[^\p{L}\p{N}\s]/gu, ' ') // drop punctuation, keep letters/numbers (incl. Devanagari)
+    .split(/\s+/)
+    .filter(Boolean);
+  const kept = words.filter(w => !STOP.has(w)).map(w => SYNONYMS[w] ?? w);
+  const cleaned = kept.join(' ').trim();
+  return cleaned || raw.trim();
+}
