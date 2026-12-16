@@ -812,7 +812,8 @@ export function ModulesScreen() {
     ['Pricing', [[20, 'Customer Price', go('ProductList', { tag: 'popular' })], [21, 'Partner Price', go('PartnerInfo')]]],
     ['Text Search', [[22, 'Product Search', go('Search', { q: 'havells' })], [23, 'Search Filters', go('Search', { q: 'socket' })], [24, 'Search Sorting', go('Search', { q: 'mixer' })]]],
     ['Voice & Image Search', [[25, 'Search by Product Photo', go('Search')], [26, 'Take or Choose a Photo', go('Search')], [27, 'Search by Voice', go('Search')]]],
-    ['3D Store', [[28, '3D Store View', go('Store3D')], [29, 'Section Navigation', go('Store3D')], [30, 'Product View in 3D', go('Store3D')], [31, 'Add to Cart from 3D', go('Store3D')]]],
+    // 3D Store disabled — re-enable this row to list it again
+    // ['3D Store', [[28, '3D Store View', go('Store3D')], [29, 'Section Navigation', go('Store3D')], [30, 'Product View in 3D', go('Store3D')], [31, 'Add to Cart from 3D', go('Store3D')]]],
     ['Cart', [[32, 'Add to Cart', go('ProductList', { tag: 'popular' })], [33, 'Change Quantity', go('Cart')], [34, 'Remove Product', go('Cart')], [35, 'Stock Validation', go('Cart')], [36, 'Cart Total', go('Cart')]]],
     ['Checkout', [[37, 'Delivery Address', go('Addresses', { select: true })], [38, 'Contact Details', go('Checkout')], [39, 'Price Summary', go('Checkout')], [40, 'Price & Stock Verification', go('Payment')]]],
     ['Payment', [[41, 'Online Payment Gateway', go('Cart')], [42, 'Payment Verification', go('Cart')], [43, 'Payment Failure Handling', go('Cart')]]],

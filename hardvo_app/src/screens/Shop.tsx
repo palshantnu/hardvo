@@ -174,7 +174,8 @@ export function HomeScreen() {
           </Pressable>
         ) : null}
 
-        {/* 12 · 3D Store shortcut */}
+        {/* 12 · 3D Store shortcut — disabled (set the flag to true to re-enable) */}
+        {false && (
         <Pressable style={st.store3d} onPress={() => nav.reset('Store3D')}>
           <View style={{ flex: 1, padding: 18 }}>
             <View style={st.newPill}>
@@ -191,6 +192,7 @@ export function HomeScreen() {
             <IsoStore mini />
           </View>
         </Pressable>
+        )}
 
         {/* 8–10 · Product sections, in the website's order */}
         {section('emergency')}

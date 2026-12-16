@@ -332,7 +332,7 @@ export function Sheet({
 const TABS: [string, string, RouteName][] = [
   ['Home', 'home', 'Home'],
   ['Categories', 'grid', 'Categories'],
-  ['3D Store', 'cube', 'Store3D'],
+  // ['3D Store', 'cube', 'Store3D'], // 3D Store disabled — re-enable to show the tab again
   ['Orders', 'package', 'Orders'],
   ['Account', 'user', 'Profile'],
 ];
