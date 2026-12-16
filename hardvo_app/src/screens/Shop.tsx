@@ -1,6 +1,6 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { ActivityIndicator, Image, Pressable, ScrollView, StyleSheet, Text, View, useWindowDimensions } from 'react-native';
-import { FilterSortBar, ProductGrid, useBrowse, useProductList } from '../browse';
+import { FilterSortBar, onScrollEnd, ProductGrid, useBrowse, useProductList } from '../browse';
 import { CartBar, CategoryImage, CircleBtn, Logo, PromoBanner, Screen } from '../components';
 import { BRANDS, CATEGORIES, catName, getProduct } from '../data';
 import { brandName, fetchHomeRaw, hasProduct, fetchProductRaw, fetchRecentRaw, fromDetail, loadCategories, mapHome, mapRecent, offerLabel, type Banner, type HomeSection } from '../api/catalog';
@@ -12,6 +12,7 @@ import { useStore } from '../store';
 import { C } from '../theme';
 import { Chip, partnerLabel, ProductRail, SectionHead, TabBar } from '../ui';
 import { IsoStore } from './Store3D';
+import Svg, { Defs, Ellipse, RadialGradient, Rect, Stop } from 'react-native-svg';
 
 
 /* ---------- Modules 5–12: Home — same layout as hardvo.com ---------- */
@@ -60,9 +61,17 @@ export function HomeScreen() {
   const bannerH = Math.round((bannerW * 250) / 450); // website banners are 450×250
   const offer = offers[0];
 
+  /** Each banner opens what it advertises. "All products" only when the banner itself says nothing more specific. */
   const openBanner = (b: Banner) => {
-    if (b.link?.type === 'category' && b.link.categoryId) nav.push('ProductList', { category: String(b.link.categoryId) });
-    else if (b.link?.type === 'offers') nav.push('Offers');
+    const l = b.link;
+    if (l?.type === 'category' && l.categoryId) nav.push('ProductList', { category: String(l.categoryId) });
+    else if (l?.type === 'subcategory' && l.subCategoryId) nav.push('ProductList', { subCategory: String(l.subCategoryId), title: l.title ?? b.title });
+    else if (l?.type === 'brand' && l.brandId) nav.push('ProductList', { brand: String(l.brandId) });
+    else if (l?.type === 'product' && l.productId) nav.push('ProductDetail', { id: String(l.productId) });
+    else if (l?.type === 'product' && l.slug) nav.push('Search', { q: l.slug.replace(/-/g, ' ') });
+    else if (l?.type === 'search' && l.q) nav.push('Search', { q: l.q });
+    else if (l?.type === 'offers') nav.push('Offers');
+    else if (b.title?.trim() && b.title.trim().length >= 3 && !/^test/i.test(b.title.trim())) nav.push('Search', { q: b.title.trim() });
     else nav.push('ProductList', {});
   };
   const openSection = (s: HomeSection) =>
@@ -312,9 +321,26 @@ export function CategoriesScreen() {
         ) : null}
         <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 12, rowGap: 18 }}>
           {CATEGORIES.map(c => (
-            <Pressable key={c.id} style={{ width: tile }} onPress={() => nav.push('ProductList', { category: c.id })}>
-              <View style={[st.catTile, { height: tile, borderRadius: 18 }]}>
-                <CategoryImage uri={c.image} art={c.art} style={StyleSheet.absoluteFill} />
+            <Pressable key={c.id} style={({ pressed }) => [{ width: tile }, pressed && { transform: [{ scale: 0.96 }] }]} onPress={() => nav.push('ProductList', { category: c.id })}>
+              {/* Raised "3D" tile: soft top light, drop shadow, and the 3D icon floating on a floor shadow when the CRM has one. */}
+              <View style={[st.cat3d, { height: tile }]}>
+                <Svg style={StyleSheet.absoluteFill} viewBox="0 0 100 100" preserveAspectRatio="none">
+                  <Defs>
+                    <RadialGradient id={`g${c.id}`} cx="50%" cy="25%" r="85%">
+                      <Stop offset="0" stopColor="#FFFFFF" />
+                      <Stop offset="1" stopColor="#FFF3C4" />
+                    </RadialGradient>
+                  </Defs>
+                  <Rect x="0" y="0" width="100" height="100" fill={`url(#g${c.id})`} />
+                  <Ellipse cx="50" cy="88" rx="30" ry="5" fill="#000" opacity={0.08} />
+                </Svg>
+                {c.icon3d ? (
+                  <Image source={{ uri: c.icon3d }} style={{ position: 'absolute', left: '14%', top: '8%', width: '72%', height: '76%' }} resizeMode="contain" />
+                ) : (
+                  <View style={st.cat3dPhoto}>
+                    <CategoryImage uri={c.image} art={c.art} style={StyleSheet.absoluteFill} />
+                  </View>
+                )}
                 <View style={st.catIcon}>
                   <Icon name={c.icon} size={13} color={C.dark} />
                 </View>
@@ -418,7 +444,11 @@ export function ProductListScreen() {
         <CircleBtn icon="search" filled onPress={() => nav.push('Search')} />
       </View>
 
-      <ScrollView contentContainerStyle={{ paddingBottom: 120 }} stickyHeaderIndices={[1]}>
+      <ScrollView
+        contentContainerStyle={{ paddingBottom: 120 }}
+        stickyHeaderIndices={[1]}
+        scrollEventThrottle={200}
+        onScroll={params.wishlist ? undefined : onScrollEnd(list)}>
         {!params.wishlist && !params.tag && !params.brand && !subCategory ? (
           <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={st.pills}>
             {[{ id: 'all', name: 'All' }, ...CATEGORIES].map(t => (
@@ -517,6 +547,35 @@ const st = StyleSheet.create({
     justifyContent: 'center',
   },
   catName: { color: C.text, fontSize: 12, fontWeight: '600', textAlign: 'center', marginTop: 6 },
+  cat3d: {
+    borderRadius: 18,
+    overflow: 'hidden',
+    backgroundColor: '#FFF8DC',
+    borderWidth: 1,
+    borderColor: 'rgba(0,0,0,0.06)',
+    borderBottomWidth: 4,
+    borderBottomColor: 'rgba(0,0,0,0.10)',
+    elevation: 5,
+    shadowColor: '#000',
+    shadowOpacity: 0.12,
+    shadowRadius: 8,
+    shadowOffset: { width: 0, height: 4 },
+  },
+  cat3dPhoto: {
+    position: 'absolute',
+    left: '12%',
+    top: '10%',
+    width: '76%',
+    height: '70%',
+    borderRadius: 14,
+    overflow: 'hidden',
+    elevation: 4,
+    shadowColor: '#000',
+    shadowOpacity: 0.18,
+    shadowRadius: 6,
+    shadowOffset: { width: 0, height: 4 },
+    backgroundColor: '#FFFFFF',
+  },
   store3d: {
     flexDirection: 'row',
     marginTop: 22,

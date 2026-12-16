@@ -81,7 +81,19 @@ export type Product = {
   partial?: boolean;
 };
 
-export type Category = { id: string; name: string; fullName?: string; slug?: string; art: Art; icon: string; count: number; image?: string | null; section3d?: boolean };
+export type Category = {
+  id: string;
+  name: string;
+  fullName?: string;
+  slug?: string;
+  art: Art;
+  icon: string;
+  count: number;
+  image?: string | null;
+  /** 3D icon image (PNG / WebP with transparent background) — set in the CRM's Category Icon field as an image URL. */
+  icon3d?: string | null;
+  section3d?: boolean;
+};
 
 export { getProduct, variantsOf, catName, CATEGORIES, BRANDS } from './api/catalog';
 

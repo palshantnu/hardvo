@@ -21,6 +21,7 @@ import { BYPASS_OTP_CODE, DEV_OTP_BYPASS, OTP_BYPASS } from '../api/config';
 import { LocationError, locateMe } from '../api/geo';
 import { clearOtpSession, confirmOtp, onAutoVerified, otpEnabled, sendOtp } from '../api/otp';
 import { C } from '../theme';
+import { homeRoutes } from '../firstRun';
 
 const fmtPhone = (p: string) => (p.length > 5 ? `${p.slice(0, 5)} ${p.slice(5)}` : p);
 /**
@@ -66,7 +67,7 @@ export function LoginScreen() {
             ) : (
               <View />
             )}
-            <Text style={st.skip} onPress={() => (nav.stack.length > 1 ? nav.back() : nav.reset('Home'))}>
+            <Text style={st.skip} onPress={() => (nav.stack.length > 1 ? nav.back() : nav.restore(homeRoutes()))}>
               {nav.stack.length > 1 ? 'Continue browsing' : 'Skip for now'}
             </Text>
           </View>
@@ -138,6 +139,18 @@ export function LoginScreen() {
                 nav.push('Otp', params);
               }}
             />
+            {/* Other ways in (first launch / logged-out): browse without an account; prices need the mobile login. */}
+            {nav.stack.length <= 1 ? (
+              <>
+                <View style={st.orRow}>
+                  <View style={st.orLine} />
+                  <Text style={{ color: C.dim, fontSize: 12, fontWeight: '700' }}>OR</Text>
+                  <View style={st.orLine} />
+                </View>
+                <Btn title="Continue as guest" variant="outline" icon="user" onPress={() => nav.restore(homeRoutes())} />
+                <Text style={[st.terms, { marginTop: 8 }]}>Guests can browse and fill a cart. Log in any time to see prices and order.</Text>
+              </>
+            ) : null}
             <Text style={st.terms}>
               By continuing, you agree to our <Text style={st.link}>Terms</Text> and{' '}
               <Text style={st.link}>Privacy Policy</Text>.
@@ -377,7 +390,7 @@ export function UserTypeScreen() {
   const { user, loggedIn, onboarding, chooseRole, logout } = useStore();
   const bottom = useBottomInset();
   const returnTo = nav.route.params?.returnTo;
-  const proceed = () => (returnTo ? nav.restore(returnTo) : nav.reset('Home'));
+  const proceed = () => nav.restore(returnTo ?? homeRoutes());
   const partner = user.type === 'partner';
   const roles = useRoleOptions();
 
@@ -656,7 +669,7 @@ export function PartnerFormScreen() {
           ? 'Registration complete — partner prices are on'
           : 'Details submitted. HARDVO will verify your account and switch on partner prices.',
       );
-      returnTo ? nav.restore(returnTo) : nav.reset('Home');
+      nav.restore(returnTo ?? homeRoutes());
     } catch (e) {
       // Server validation → show the first field problem instead of "Invalid request".
       const detail = e instanceof ApiError && Array.isArray(e.details) ? e.details[0]?.message : undefined;
@@ -866,6 +879,8 @@ export function SessionExpiredModal() {
 }
 
 const st = StyleSheet.create({
+  orRow: { flexDirection: 'row', alignItems: 'center', gap: 10, marginTop: 18, marginBottom: 14 },
+  orLine: { flex: 1, height: 1, backgroundColor: C.border },
   topBar: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: 18, paddingTop: 10 },
   close: { width: 40, height: 40, borderRadius: 20, borderWidth: 1, borderColor: C.border, alignItems: 'center', justifyContent: 'center' },
   skip: { color: C.accent, fontSize: 15, fontWeight: '700', paddingVertical: 8 },

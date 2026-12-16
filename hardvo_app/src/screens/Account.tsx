@@ -11,6 +11,7 @@ import { C, rupee } from '../theme';
 import { fetchProductsRaw, offerLabel, toPage } from '../api/catalog';
 import { errorMessage } from '../api/client';
 import { useCachedApi } from '../api/hooks';
+import { finishFirstRun } from '../firstRun';
 import { DEFAULT_CENTER, GeoAddress, LocationError, locateMe, mapImageUrl, newSearchSession, placeDetails, PlaceHit, searchPlaces } from '../api/geo';
 
 export function WalletScreen() {
@@ -615,6 +616,11 @@ export function LocationScreen() {
   const [busy, setBusy] = useState<string | null>(null); // 'gps' | placeId
   const [mapFailed, setMapFailed] = useState(false);
   const session = useRef(newSearchSession());
+  /** First launch: this is the "set your delivery address" step after login (Zepto-style). Shown once. */
+  const setup = !!nav.route.params?.setup;
+  useEffect(() => {
+    if (setup) finishFirstRun();
+  }, [setup]);
 
   const center = address.latitude != null && address.longitude != null ? { latitude: Number(address.latitude), longitude: Number(address.longitude) } : DEFAULT_CENTER;
 
@@ -647,7 +653,8 @@ export function LocationScreen() {
   // Logged-in users: open the address form pre-filled so they can save it.
   const openForm = (g: GeoAddress) => {
     setPinned(g);
-    if (loggedIn) nav.push('Addresses', { prefill: g });
+    // In the first-launch setup, Home sits under the form so saving / going back lands on Home.
+    if (loggedIn) setup ? nav.restore([{ name: 'Home' }, { name: 'Addresses', params: { prefill: g } }]) : nav.push('Addresses', { prefill: g });
     else {
       notify(`Delivering to ${(g.area ?? g.formattedAddress ?? 'your location').split(',').slice(0, 2).join(',')}`);
       nav.back();
@@ -708,7 +715,17 @@ export function LocationScreen() {
         </View>
       </View>
       <ScrollView style={st.locSheet} contentContainerStyle={{ padding: 18, paddingBottom: bottom + 30 }} keyboardShouldPersistTaps="handled">
-        <Text style={{ color: C.text, fontSize: 22, fontWeight: '800' }}>Delivery location</Text>
+        <View style={{ flexDirection: 'row', alignItems: 'center' }}>
+          <Text style={{ color: C.text, fontSize: 22, fontWeight: '800', flex: 1 }}>{setup ? 'Where should we deliver?' : 'Delivery location'}</Text>
+          {setup ? (
+            <Text style={{ color: C.accent, fontWeight: '800', fontSize: 14 }} onPress={nav.back}>
+              Skip
+            </Text>
+          ) : null}
+        </View>
+        {setup ? (
+          <Text style={{ color: C.muted, fontSize: 14, marginTop: 4 }}>Use GPS, search your area, or type your full address.</Text>
+        ) : null}
         <View style={st.searchLoc}>
           <Icon name="search" size={18} color={C.muted} />
           <TextInput
@@ -727,6 +744,24 @@ export function LocationScreen() {
           <View style={{ flex: 1 }}>
             <Text style={{ color: C.accent, fontWeight: '800', fontSize: 15 }}>Use my current location</Text>
             <Text style={{ color: C.muted, fontSize: 12, marginTop: 2 }}>{busy === 'gps' ? 'Finding you…' : 'Using GPS'}</Text>
+          </View>
+          <Icon name="chevron-right" size={18} color={C.accent} />
+        </Pressable>
+
+        {/* Manual entry: house / flat, street, landmark, pincode. Saved addresses need a login. */}
+        <Pressable
+          style={[st.gps, { marginTop: 10 }]}
+          onPress={() =>
+            loggedIn
+              ? setup
+                ? nav.restore([{ name: 'Home' }, { name: 'Addresses', params: { manual: true } }])
+                : nav.push('Addresses', { manual: true })
+              : nav.push('Login', { returnTo: [{ name: 'Home' }, { name: 'Addresses', params: { manual: true } }], reason: 'Log in to save your address' })
+          }>
+          <Icon name="pencil" size={20} color={C.accent} />
+          <View style={{ flex: 1 }}>
+            <Text style={{ color: C.accent, fontWeight: '800', fontSize: 15 }}>Type address manually</Text>
+            <Text style={{ color: C.muted, fontSize: 12, marginTop: 2 }}>House / flat, street, landmark and pincode</Text>
           </View>
           <Icon name="chevron-right" size={18} color={C.accent} />
         </Pressable>

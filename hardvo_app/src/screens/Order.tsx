@@ -18,10 +18,11 @@ import { Icon } from '../icons';
 import { useNav } from '../nav';
 import { Bill, Line as CartLine, Order, Quote, useStore } from '../store';
 import { ApiError, errorMessage } from '../api/client';
-import { useApi } from '../api/hooks';
+import { useApi, useAudience, useCachedApi } from '../api/hooks';
+import { fetchHomeRaw, mapHome, offerLabel } from '../api/catalog';
 import { GeoAddress, LocationError, locateMe, mapImageUrl } from '../api/geo';
 import { C, rupee } from '../theme';
-import { Card, Chip, Empty, Field, LineThumbs, partnerLabel, Radio, TabBar, useRequireLogin } from '../ui';
+import { Card, Chip, Empty, Field, LineThumbs, partnerLabel, pctOff, ProductRail, Radio, SectionHead, TabBar, useRequireLogin } from '../ui';
 
 const openWhatsApp = (text = 'Hi HARDVO, I need help with my order') =>
   Linking.openURL(`https://wa.me/${WHATSAPP}?text=${encodeURIComponent(text)}`).catch(() =>
@@ -161,10 +162,96 @@ function CouponBox({ itemTotal, discount }: { itemTotal: number; discount: numbe
         </View>
       ) : null}
 
+      {/* One-tap coupons, like Zepto / Blinkit: no need to open Offers and copy a code. */}
+      <OfferChips onPick={code => applyCoupon(code)} active={couponCode} />
+
       <Pressable style={st.offersBtn} onPress={() => nav.push('Offers')}>
         <Text style={{ color: '#FFFFFF', fontWeight: '800', fontSize: 15 }}>🎁 View available offers</Text>
       </Pressable>
     </Card>
+  );
+}
+
+/** Public coupons as tappable cards. */
+function OfferChips({ onPick, active }: { onPick: (code: string) => void; active?: string | null }) {
+  const { offers } = useStore();
+  if (!offers.length) return null;
+  return (
+    <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{ marginTop: 14, marginHorizontal: -18 }} contentContainerStyle={{ paddingHorizontal: 18, gap: 10 }}>
+      {offers.slice(0, 8).map(o => {
+        const on = !!active && active.toLowerCase() === o.code.toLowerCase();
+        return (
+          <Pressable key={o.id} onPress={() => onPick(o.code)} style={[st.offerChip, on && { borderColor: C.green, backgroundColor: 'rgba(34,197,94,0.08)' }]}>
+            <Text style={{ color: on ? C.green : C.red, fontWeight: '900', fontSize: 15 }}>{offerLabel(o).toUpperCase()}</Text>
+            <Text style={{ color: C.text, fontSize: 12, marginTop: 2 }} numberOfLines={1}>
+              {o.minOrderAmount ? `On orders above ${rupee(Number(o.minOrderAmount))}` : o.name || 'On your order'}
+            </Text>
+            <View style={st.offerCode}>
+              <Text style={{ color: C.dark, fontWeight: '900', fontSize: 12, letterSpacing: 1 }}>{o.code.toUpperCase()}</Text>
+              <Text style={{ color: on ? C.green : C.accent, fontWeight: '800', fontSize: 12 }}>{on ? 'APPLIED' : 'APPLY'}</Text>
+            </View>
+          </Pressable>
+        );
+      })}
+    </ScrollView>
+  );
+}
+
+/** Guests don't see prices, but they can see which coupons they'll get after logging in. */
+function GuestOffers() {
+  const { offers } = useStore();
+  const requireLogin = useRequireLogin();
+  return (
+    <Card style={{ padding: 18, marginTop: 14 }}>
+      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
+        <Icon name="gift" size={20} color={C.accent} />
+        <Text style={{ color: C.text, fontSize: 18, fontWeight: '800', flex: 1 }}>Coupons & offers</Text>
+      </View>
+      <Text style={{ color: C.muted, fontSize: 13, marginTop: 4 }}>
+        {offers.length ? 'Log in to see prices and apply one of these at checkout.' : 'Log in to see prices, offers and coupons for your cart.'}
+      </Text>
+      <OfferChips onPick={() => requireLogin({ name: 'Cart' }, 'Log in to apply this coupon')} />
+    </Card>
+  );
+}
+
+/**
+ * "Before you pay" suggestions: deals and popular items from OTHER categories than what's in the cart,
+ * taken from the home page data (already saved on the phone, so it shows instantly).
+ */
+function CartSuggestions() {
+  const { lines, showPrices } = useStore();
+  const aud = useAudience();
+  const home = useCachedApi(`${aud}:home`, fetchHomeRaw, mapHome);
+  const inCart = new Set(lines.map(l => l.id));
+  const inCartBase = new Set(lines.map(l => l.id.split('-')[0]));
+  const cartCats = new Set(lines.map(l => getProduct(l.id).category).filter(Boolean));
+  const seen = new Set<string>();
+  const pool = [...(home.data?.topSelling ?? []), ...(home.data?.featured ?? []), ...(home.data?.sections ?? []).flatMap(s => s.items)].filter(p => {
+    if (seen.has(p.id) || inCart.has(p.id) || inCartBase.has(p.id.split('-')[0]) || p.stock <= 0) return false;
+    seen.add(p.id);
+    return true;
+  });
+  const otherCats = pool.filter(p => !cartCats.has(p.category));
+  const deals = (showPrices ? [...otherCats].filter(p => pctOff(p.price, p.mrp) > 0).sort((a, b) => pctOff(b.price, b.mrp) - pctOff(a.price, a.mrp)) : []).slice(0, 12);
+  const dealIds = new Set(deals.map(p => p.id));
+  const more = (otherCats.length >= 4 ? otherCats : pool).filter(p => !dealIds.has(p.id)).slice(0, 12);
+  if (!deals.length && !more.length) return null;
+  return (
+    <View>
+      {deals.length > 0 && (
+        <>
+          <SectionHead title="Top deals for you" icon="tag" sub="Add before you pay — biggest discounts first" />
+          <ProductRail items={deals} />
+        </>
+      )}
+      {more.length > 0 && (
+        <>
+          <SectionHead title="You might also need" icon="zap" sub="Popular picks from other categories" />
+          <ProductRail items={more} />
+        </>
+      )}
+    </View>
   );
 }
 
@@ -307,15 +394,18 @@ export function CartScreen() {
             </View>
           </Card>
         ) : !showPrices ? (
-          <Card style={{ padding: 20, marginTop: 14 }}>
-            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12 }}>
-              <Icon name="lock" size={22} color={C.accent} />
-              <View style={{ flex: 1 }}>
-                <Text style={{ color: C.text, fontSize: 16, fontWeight: '800' }}>Log in to see prices</Text>
-                <Text style={{ color: C.muted, fontSize: 13, marginTop: 2 }}>Your cart is saved. Verify your mobile number to see prices, offers and the total.</Text>
+          <>
+            <Card style={{ padding: 20, marginTop: 14 }}>
+              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12 }}>
+                <Icon name="lock" size={22} color={C.accent} />
+                <View style={{ flex: 1 }}>
+                  <Text style={{ color: C.text, fontSize: 16, fontWeight: '800' }}>Log in to see prices</Text>
+                  <Text style={{ color: C.muted, fontSize: 13, marginTop: 2 }}>Your cart is saved. Verify your mobile number to see prices, offers and the total.</Text>
+                </View>
               </View>
-            </View>
-          </Card>
+            </Card>
+            <GuestOffers />
+          </>
         ) : isPartner ? (
           <View style={st.coupon}>
             <Icon name="shield-check" size={24} color={C.accent} />
@@ -346,6 +436,8 @@ export function CartScreen() {
           <Text style={{ color: C.dim, fontSize: 12, marginTop: 8 }}>Prices include GST. Delivery charges, if any, are added at checkout.</Text>
         </Card>
         )}
+
+        <CartSuggestions />
 
         <Text style={st.chat}>
           Prefer to chat?{' '}
@@ -585,7 +677,8 @@ export function AddressesScreen() {
   const bottom = useBottomInset();
   // From the map, or the detected / pinned location when no saved address is selected.
   const prefill: GeoAddress | undefined = nav.route.params?.prefill ?? (!address.id ? pinned ?? undefined : undefined);
-  const [adding, setAdding] = useState(!!prefill);
+  // `manual`: opened from "Type address manually" → straight to an empty form.
+  const [adding, setAdding] = useState(!!prefill || !!nav.route.params?.manual);
   const [saving, setSaving] = useState(false);
   const [locating, setLocating] = useState(false);
   const blank = {
@@ -1576,6 +1669,8 @@ const st = StyleSheet.create({
   stepDot: { width: 22, height: 22, borderRadius: 11, borderWidth: 1.5, borderColor: C.faint, alignItems: 'center', justifyContent: 'center' },
   stepLine: { flex: 1, height: 2, backgroundColor: C.border, marginTop: 10, marginHorizontal: 6 },
   couponInput: { flex: 1, height: 48, borderRadius: 24, borderWidth: 1, borderColor: C.border, backgroundColor: C.input, color: C.text, paddingHorizontal: 18, fontSize: 16 },
+  offerChip: { width: 170, borderRadius: 14, borderWidth: 1, borderStyle: 'dashed', borderColor: C.yellow, backgroundColor: C.yellowDim, padding: 12 },
+  offerCode: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginTop: 10, backgroundColor: '#FFFFFF', borderRadius: 8, paddingHorizontal: 8, paddingVertical: 5 },
   couponBtn: { height: 48, borderRadius: 24, backgroundColor: C.yellow, paddingHorizontal: 22, alignItems: 'center', justifyContent: 'center' },
   unlock: { marginTop: 14, borderRadius: 14, borderWidth: 1, borderColor: '#F5C88A', backgroundColor: 'rgba(253,186,116,0.10)', padding: 14 },
   unlockTrack: { height: 8, borderRadius: 4, backgroundColor: 'rgba(253,186,116,0.35)', marginTop: 10, overflow: 'hidden' },

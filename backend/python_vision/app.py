@@ -8,8 +8,8 @@ from contextlib import asynccontextmanager
 from io import BytesIO
 from threading import Lock
 
-from fastapi import FastAPI, File, Header, HTTPException, UploadFile
-from PIL import Image, UnidentifiedImageError
+from fastapi import FastAPI, File, Form, Header, HTTPException, UploadFile
+from PIL import Image, ImageOps, UnidentifiedImageError
 from starlette.concurrency import run_in_threadpool
 
 MODEL_ID = os.getenv("HARDVO_VISION_MODEL", "Salesforce/blip-image-captioning-base")
@@ -43,11 +43,34 @@ def load_model() -> None:
         _model = model
 
 
-def caption_image(raw: bytes) -> str:
+def parse_crop(value: str | None) -> tuple[float, float, float, float] | None:
+    """'x,y,w,h' as fractions (0..1) of the photo: the part the user boxed around one product."""
+    if not value:
+        return None
     try:
-        image = Image.open(BytesIO(raw)).convert("RGB")
+        x, y, w, h = (float(v) for v in value.split(","))
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail="Invalid crop") from exc
+    x, y = min(max(x, 0.0), 1.0), min(max(y, 0.0), 1.0)
+    w, h = min(max(w, 0.0), 1.0 - x), min(max(h, 0.0), 1.0 - y)
+    if w < 0.03 or h < 0.03:
+        return None
+    return x, y, w, h
+
+
+def caption_image(raw: bytes, crop: tuple[float, float, float, float] | None = None) -> str:
+    try:
+        image = Image.open(BytesIO(raw))
+        # Phone photos are often stored sideways with an EXIF rotation; apply it so the crop box matches what the user saw.
+        image = ImageOps.exif_transpose(image).convert("RGB")
     except (UnidentifiedImageError, OSError, Image.DecompressionBombError) as exc:
         raise HTTPException(status_code=400, detail="Invalid image") from exc
+    if crop:
+        x, y, w, h = crop
+        W, H = image.size
+        box = (round(x * W), round(y * H), round((x + w) * W), round((y + h) * H))
+        if box[2] - box[0] >= 8 and box[3] - box[1] >= 8:
+            image = image.crop(box)
 
     inputs = _processor(images=image, text="a photo of", return_tensors="pt")
     with _torch.inference_mode():
@@ -77,6 +100,7 @@ async def health():
 @app.post("/caption")
 async def caption(
     image: UploadFile = File(...),
+    crop: str | None = Form(default=None),
     authorization: str | None = Header(default=None),
 ):
     if not VISION_TOKEN:
@@ -90,7 +114,7 @@ async def caption(
     raw = await image.read(MAX_UPLOAD_BYTES + 1)
     if len(raw) > MAX_UPLOAD_BYTES:
         raise HTTPException(status_code=413, detail="Image is larger than 8 MB")
-    query = await run_in_threadpool(caption_image, raw)
+    query = await run_in_threadpool(caption_image, raw, parse_crop(crop))
     if not query:
         raise HTTPException(status_code=422, detail="No product description found")
     return {"query": query}

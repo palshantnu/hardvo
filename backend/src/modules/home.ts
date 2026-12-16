@@ -25,27 +25,84 @@ async function banners() {
      FROM WebsiteSliders WHERE IsActive = 1 ORDER BY DisplayOrder, SliderId`,
   );
   if (rows.length) {
-    const categories = await db.query<{ id: number; name: string; slug: string | null }>(
-      `SELECT Id AS id, CategoryName AS name, CategorySlug AS slug FROM Category WHERE ISNULL(Status, 1) = 1`,
-    );
-    return rows.map(r => {
-      const target = String(r.buttonLink ?? '').trim();
-      const normalized = target.toLowerCase().replace(/^https?:\/\/[^/]+/i, '').replace(/^\/+|\/+$/g, '');
-      const idMatch = normalized.match(/(?:category|cat)(?:\/|=|:)(\d+)/i) ?? normalized.match(/[?&]categoryId=(\d+)/i);
-      const parts = normalized.split(/[/?#=&]/).filter(Boolean);
-      const slug = parts[parts.length - 1]?.replace(/\.aspx?$/i, '');
-      const category = idMatch
-        ? categories.find(c => c.id === Number(idMatch[1]))
-        : categories.find(c => [c.slug, c.name].some(v => v && v.toLowerCase().replace(/[^a-z0-9]+/g, '-') === slug?.replace(/[^a-z0-9]+/g, '-')));
-      const link = category
-        ? { type: 'category' as const, categoryId: category.id }
-        : /offer|coupon|deal|discount/i.test(target)
-          ? { type: 'offers' as const }
-          : { type: 'all' as const };
-      return { ...r, link };
-    });
+    const [categories, subCategories, brands] = await Promise.all([
+      db.query<Named>(`SELECT Id AS id, CategoryName AS name, CategorySlug AS slug FROM Category WHERE ISNULL(Status, 1) = 1`),
+      db.query<Named>(`SELECT Id AS id, SubCategoryName AS name, SubCategorySlug AS slug FROM SubCategory WHERE ISNULL(Status, 1) = 1`).catch(() => []),
+      db.query<Named>(`SELECT Id AS id, BrandName AS name, NULL AS slug FROM Brands WHERE Status = 1`).catch(() => []),
+    ]);
+    return rows.map(r => ({ ...r, link: bannerLink(r, categories, subCategories, brands) }));
   }
   return WEBSITE_BANNERS;
+}
+
+type Named = { id: number; name: string; slug: string | null };
+export type BannerLink =
+  | { type: 'category'; categoryId: number }
+  | { type: 'subcategory'; subCategoryId: number; title?: string }
+  | { type: 'brand'; brandId: number; title?: string }
+  | { type: 'product'; productId?: number; slug?: string }
+  | { type: 'search'; q: string }
+  | { type: 'offers' }
+  | { type: 'all' };
+
+const norm = (v: string | null | undefined) => (v ?? '').toLowerCase().replace(/\.aspx?$/i, '').replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
+
+/**
+ * Where a CRM banner should open. Uses its ButtonLink (website URL, slug or "category/12" style) first; when the link is
+ * empty or unknown, the banner's own title / subtitle / button text is matched to a category, subcategory or brand,
+ * and as a last resort the app searches for the title — never the whole catalogue for a banner about one thing.
+ */
+export function bannerLink(
+  r: { title?: string | null; subtitle?: string | null; buttonText?: string | null; buttonLink?: string | null },
+  categories: Named[],
+  subCategories: Named[],
+  brands: Named[],
+): BannerLink {
+  const target = String(r.buttonLink ?? '').trim();
+  const path = target.toLowerCase().replace(/^https?:\/\/[^/]+/i, '').replace(/^\/+|\/+$/g, '');
+  const parts = path.split(/[/?#=&]/).filter(Boolean);
+  const last = norm(parts[parts.length - 1]);
+  const idAfter = (re: RegExp) => Number(path.match(re)?.[1]) || undefined;
+  const bySlug = (list: Named[], s: string) => (s ? list.find(c => norm(c.slug) === s || norm(c.name) === s) : undefined);
+
+  if (target) {
+    const q = target.match(/[?&](?:q|query|search|keyword)=([^&#]+)/i)?.[1];
+    if (q) return { type: 'search', q: decodeURIComponent(q.replace(/\+/g, ' ')).trim() };
+    const productId = idAfter(/(?:^|\/)(?:product|products|p)(?:\/|=|:)(\d+)/) ?? idAfter(/[?&]productid=(\d+)/);
+    if (productId) return { type: 'product', productId };
+    if (/(?:^|\/)(?:product|products|p)\/[a-z0-9-]+/.test(path) && last) return { type: 'product', slug: last };
+    const subId = idAfter(/(?:sub-?category|subcat)(?:\/|=|:)(\d+)/) ?? idAfter(/[?&]subcategoryid=(\d+)/);
+    const sub = subId ? subCategories.find(s => s.id === subId) : /sub-?category|subcat/.test(path) ? bySlug(subCategories, last) : undefined;
+    if (sub) return { type: 'subcategory', subCategoryId: sub.id, title: sub.name };
+    const brandId = idAfter(/brands?(?:\/|=|:)(\d+)/) ?? idAfter(/[?&]brandid=(\d+)/);
+    const brand = brandId ? brands.find(b => b.id === brandId) : /brands?\//.test(path) ? bySlug(brands, last) : undefined;
+    if (brand) return { type: 'brand', brandId: brand.id, title: brand.name };
+    const catId = idAfter(/(?:category|cat)(?:\/|=|:)(\d+)/) ?? idAfter(/[?&]categoryid=(\d+)/);
+    const cat = catId ? categories.find(c => c.id === catId) : bySlug(categories, last);
+    if (cat) return { type: 'category', categoryId: cat.id };
+    const sub2 = bySlug(subCategories, last);
+    if (sub2) return { type: 'subcategory', subCategoryId: sub2.id, title: sub2.name };
+    if (/offer|coupon|deal|discount/i.test(target)) return { type: 'offers' };
+  }
+
+  // No usable link: go by what the banner says.
+  const text = [r.title, r.subtitle, r.buttonText].filter(Boolean).join(' ');
+  const words = ` ${norm(text).replace(/-/g, ' ')} `;
+  const mentions = (n: Named) => {
+    const name = norm(n.name).replace(/-/g, ' ');
+    return name.length >= 3 && words.includes(` ${name} `);
+  };
+  const longestFirst = (list: Named[]) => [...list].sort((a, b) => b.name.length - a.name.length);
+  const sub = longestFirst(subCategories).find(mentions);
+  if (sub) return { type: 'subcategory', subCategoryId: sub.id, title: sub.name };
+  const cat = longestFirst(categories).find(mentions);
+  if (cat) return { type: 'category', categoryId: cat.id };
+  const brand = longestFirst(brands).find(mentions);
+  if (brand) return { type: 'brand', brandId: brand.id, title: brand.name };
+  if (/offer|coupon|deal|discount|% ?off|sale/i.test(text)) return { type: 'offers' };
+  const title = String(r.title ?? '').trim();
+  // Placeholder / test banners ("testing", "test 1") have nothing to search for.
+  return title.length >= 3 && !/^(test|demo|sample|dummy|banner\b|slider\b)/i.test(title) ? { type: 'search', q: title } : { type: 'all' };
 }
 
 /** Offers = active, visible coupons. */

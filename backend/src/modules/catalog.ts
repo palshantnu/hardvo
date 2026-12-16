@@ -153,10 +153,18 @@ catalogRouter.post('/search/image', imageSearchLimiter, imageUpload.single('imag
     throw notConfigured('Photo search is not available yet. Please try text search instead.');
   }
 
+  // Optional box around ONE product in the photo ("x,y,w,h" as fractions 0..1), so the AI ignores the rest of the frame.
+  const cropParts = String(req.body?.crop ?? '').split(',').map(Number);
+  const crop =
+    cropParts.length === 4 && cropParts.every(n => Number.isFinite(n) && n >= 0 && n <= 1) && cropParts[2] > 0.02 && cropParts[3] > 0.02
+      ? cropParts.map(n => n.toFixed(4)).join(',')
+      : null;
+
   let upstream: Response;
   try {
     const form = new FormData();
     form.append('image', new Blob([new Uint8Array(image.buffer)], { type: image.mimetype }), image.originalname || 'photo');
+    if (crop) form.append('crop', crop);
     upstream = await fetch(`${env.PYTHON_VISION_URL!.replace(/\/$/, '')}/caption`, {
       method: 'POST',
       headers: { Authorization: `Bearer ${env.PYTHON_VISION_TOKEN}` },

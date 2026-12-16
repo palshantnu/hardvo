@@ -122,6 +122,8 @@ function applyCategories(raw: CategoriesRaw) {
       icon: iconFor(c.icon, c.name),
       count: c.productCount ?? 0,
       image: c.image ?? null,
+      // The CRM icon field holds a Font Awesome class today; an image URL there is used as the 3D icon.
+      icon3d: /^https?:\/\/\S+\.(png|webp|gif|jpe?g)(\?\S*)?$/i.test(String(c.icon ?? '').trim()) ? String(c.icon).trim() : null,
     })),
   );
   BRANDS.splice(0, BRANDS.length, ...raw.brands.map(b => ({ id: String(b.id), name: b.name })));
@@ -335,13 +337,18 @@ export const similarProducts = (id: number) => api(`/products/${id}/similar`).th
 export const loadProduct = (id: number | string) => api(`/products/${id}`).then(fromDetail);
 export const searchSuggest = (q: string) => api<{ products: { id: number; name: string }[]; brands: any[]; categories: any[] }>('/search/suggest', { query: { q } });
 /** Upload a photo to the backend vision search; the provider key stays server-side. */
-export async function searchByImage(image: { uri: string; type?: string; fileName?: string }) {
+export async function searchByImage(
+  image: { uri: string; type?: string; fileName?: string },
+  /** Box around one product, as fractions of the photo; the server crops to it before identifying. */
+  crop?: { x: number; y: number; w: number; h: number } | null,
+) {
   const form = new FormData();
   form.append('image', {
     uri: image.uri,
     name: image.fileName || `hardvo-search-${Date.now()}.jpg`,
     type: image.type || 'image/jpeg',
   } as any);
+  if (crop) form.append('crop', [crop.x, crop.y, crop.w, crop.h].map(n => n.toFixed(4)).join(','));
   return api<{ query: string }>('/search/image', { method: 'POST', body: form });
 }
 export const store3dProducts = (key: string, pageSize = 30) => fetchStore3dRaw(key, pageSize).then(mapStore3d);
@@ -358,7 +365,16 @@ export type Offer = {
   freeDelivery: boolean;
   firstOrderOnly: boolean;
 };
-export type BannerLink = { type: 'all' | 'offers' | 'category'; categoryId?: number };
+export type BannerLink = {
+  type: 'all' | 'offers' | 'category' | 'subcategory' | 'brand' | 'product' | 'search';
+  categoryId?: number;
+  subCategoryId?: number;
+  brandId?: number;
+  productId?: number;
+  slug?: string;
+  q?: string;
+  title?: string;
+};
 export type Banner = { id: number | string; title: string; image: string; link?: BannerLink };
 export type HomeSection = { key: string; title: string; highlight: string; categoryId: number | null; subCategoryId: number | null; total: number; items: Product[] };
 export type HomeBrand = { id: number; name: string; logo: string | null; productCount: number };

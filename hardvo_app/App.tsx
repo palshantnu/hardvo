@@ -11,6 +11,8 @@ import React, { useEffect, useState } from 'react';
 import { Provider } from 'react-redux';
 import { hydrateCache, store } from './src/redux/store';
 import { restoreCategories } from './src/api/catalog';
+import { loadSession } from './src/api/client';
+import { finishFirstRun, loadFirstRun } from './src/firstRun';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { NavProvider, RouteName } from './src/nav';
 import { StoreProvider } from './src/store';
@@ -79,18 +81,25 @@ const SCREENS: Record<RouteName, React.ComponentType> = {
 function App() {
   // Load the saved API cache first (a few ms) so screens open with data instead of loaders.
   const [hydrated, setHydrated] = useState(false);
+  // First launch opens on the welcome / login screen (Zepto-style); afterwards the app opens on Home.
+  const [initial, setInitial] = useState<RouteName>('Home');
   useEffect(() => {
-    hydrateCache().finally(() => {
-      restoreCategories();
-      setHydrated(true);
-    });
+    Promise.all([hydrateCache(), loadFirstRun(), loadSession().catch(() => null)])
+      .then(([, first, session]) => {
+        if (first && session) finishFirstRun(); // already logged in (app update) → no intro
+        else if (first) setInitial('Login');
+      })
+      .finally(() => {
+        restoreCategories();
+        setHydrated(true);
+      });
   }, []);
   if (!hydrated) return null;
   return (
     <Provider store={store}>
       <SafeAreaProvider>
         <StoreProvider>
-          <NavProvider initial="Home" screens={SCREENS}>
+          <NavProvider initial={initial} screens={SCREENS}>
             <OnboardingGate />
             <SessionExpiredModal />
           </NavProvider>

@@ -1,7 +1,7 @@
 /** Modules 15–19: Product Details, Variants & Size, Related, Similar, Buy Now */
 import React, { useEffect, useState } from 'react';
 import { ActivityIndicator, Pressable, ScrollView, StyleSheet, Text, View, useWindowDimensions } from 'react-native';
-import { AddButton, CircleBtn, enquire, isPriceOnRequest, notify, ProductImage, Screen, useBottomInset } from '../components';
+import { AddButton, CartBar, CircleBtn, enquire, isPriceOnRequest, notify, ProductImage, Screen, useBottomInset } from '../components';
 import { catName, COUPON, DELIVERY_FEE, FREE_DELIVERY_AT, getProduct, variantsOf } from '../data';
 import { fetchProductRaw, fetchRelatedRaw, fetchSimilarRaw, fromDetail, parseKey, recordView, toPage } from '../api/catalog';
 import { useAudience, useCachedApi } from '../api/hooks';
@@ -73,7 +73,7 @@ export function ProductDetailScreen() {
 
   return (
     <Screen noTop>
-      <ScrollView contentContainerStyle={{ paddingBottom: 130 }} showsVerticalScrollIndicator={false}>
+      <ScrollView contentContainerStyle={{ paddingBottom: lines.length ? 210 : 130 }} showsVerticalScrollIndicator={false}>
         {/* Multiple images */}
         <View>
           <ScrollView
@@ -180,7 +180,7 @@ export function ProductDetailScreen() {
           {variants.length >= 1 && (
             <View style={{ marginTop: 22 }}>
               <Text style={st.label}>
-                SELECT SIZE · <Text style={{ color: C.text }}>{p.variant}</Text>
+                {variants.length > 1 ? `${variants.length} VARIANTS AVAILABLE` : 'VARIANT'} · <Text style={{ color: C.text }}>{p.variant}</Text>
               </Text>
               <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 10, marginTop: 10 }}>
                 {variants.map(v => {
@@ -260,6 +260,11 @@ export function ProductDetailScreen() {
           )}
         </View>
       </ScrollView>
+
+      {/* Cart popup — same "View cart" bar as listing / search, shown once something is in the cart. */}
+      <View pointerEvents="box-none" style={[st.cartPopup, { bottom: bottom + 12 + 54 + 12 + 10 }]}>
+        <CartBar />
+      </View>
 
       {/* 19 · Add to cart + Buy now */}
       <View style={[st.footer, { paddingBottom: bottom + 12 }]}>
@@ -362,6 +367,7 @@ const st = StyleSheet.create({
   desc: { color: C.textSoft, fontSize: 15, lineHeight: 23, marginTop: 14 },
   specs: { borderRadius: 14, overflow: 'hidden', borderWidth: 1, borderColor: C.border, marginTop: 14 },
   specRow: { flexDirection: 'row', paddingHorizontal: 14, paddingVertical: 12 },
+  cartPopup: { position: 'absolute', left: 0, right: 0 },
   footer: {
     position: 'absolute',
     left: 0,

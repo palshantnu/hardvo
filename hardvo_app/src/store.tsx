@@ -9,7 +9,7 @@ import React, { createContext, useCallback, useContext, useEffect, useRef, useSt
 import { currentPosition, distanceM, reverseGeocode, type GeoAddress } from './api/geo';
 import { api, ApiError, errorMessage, getSession, loadSession, onSessionExpired, refreshSession, saveSession, type SessionUser } from './api/client';
 import {
-  catalogVersion, clearProductCache, emitCatalog, fromLine, getProduct, loadOffers, parseKey, subscribeCatalog, type Offer,
+  catalogVersion, clearProductCache, emitCatalog, fromLine, getProduct, loadOffers, parseKey, productKey, subscribeCatalog, type Offer,
 } from './api/catalog';
 import { addressBody, mapAddress, mapOrderDetail, mapOrderSummary, mapRequestDetail, toBill, type Bill, type Line, type Order } from './api/shop';
 import { notify } from './notify';
@@ -252,10 +252,23 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
   // Cart
   // ---------------------------------------------------------------------------
   const queue = useRef<Promise<unknown>>(Promise.resolve());
+  /** Cart writes queued or running. While more than one is waiting, the server's (older) cart must not overwrite what the user just tapped. */
+  const pendingOps = useRef(0);
+  /** Server cart row id per product key, remembered from every cart response (also when the screen copy isn't replaced). */
+  const cartIds = useRef<Record<string, number>>({});
+  const rememberCartIds = (items: any[] | undefined) => {
+    (items ?? []).forEach(i => {
+      if (i?.cartId && i.productId) cartIds.current[productKey(i.productId, i.variantId)] = i.cartId;
+    });
+  };
 
   const syncCart = useCallback(async () => {
     if (!loggedInRef.current) return;
+    // Newer taps are queued: the last one syncs. Applying this response now would undo them for a moment (the "loop" glitch).
+    if (pendingOps.current > 1) return;
     const r = await api<any>('/checkout/summary', { method: 'POST', body: { couponCode: couponRef.current ?? undefined } });
+    rememberCartIds(r.items);
+    if (pendingOps.current > 1) return;
     setLines(r.items.map((i: any) => ({ id: fromLine(i).id, qty: i.qty, cartId: i.cartId, inStock: i.inStock, problem: i.problem })));
     setServerBill(toBill(r.bill));
     setCouponError(r.couponError ?? null);
@@ -265,16 +278,21 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
 
   /** Serialises cart writes; on failure shows the reason and re-syncs with the server. */
   const run = (fn: () => Promise<unknown>) => {
+    pendingOps.current += 1;
     queue.current = queue.current
       .then(fn)
       .catch(async e => {
         notify(errorMessage(e));
         await syncCart().catch(() => undefined);
+      })
+      .finally(() => {
+        pendingOps.current = Math.max(0, pendingOps.current - 1);
       });
     return queue.current;
   };
 
-  const cartIdOf = (id: string) => linesRef.current.find(l => l.id === id)?.cartId;
+  /** Looked up when the write runs (not when tapped), so an item added a moment ago can be changed / removed too. */
+  const cartIdOf = (id: string) => linesRef.current.find(l => l.id === id)?.cartId ?? cartIds.current[id];
 
   const add = (id: string) => {
     const p = getProduct(id);
@@ -290,18 +308,24 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
     if (loggedInRef.current) {
       run(async () => {
         const { productId, variantId } = parseKey(id);
-        await api('/cart/items', { method: 'POST', body: { productId, variantId, qty: 1 } });
+        const r = await api<any>('/cart/items', { method: 'POST', body: { productId, variantId, qty: 1 } });
+        rememberCartIds(r?.items);
         await syncCart();
       });
     }
   };
 
   const setQty = (id: string, q: number) => {
-    setLines(ls => ls.map(l => (l.id === id ? { ...l, qty: q } : l)).filter(l => l.qty > 0));
+    const next = Math.max(0, q);
+    setLines(ls => ls.map(l => (l.id === id ? { ...l, qty: next } : l)).filter(l => l.qty > 0));
     if (loggedInRef.current) {
       run(async () => {
         const cartId = cartIdOf(id);
-        if (cartId) await api(`/cart/items/${cartId}`, { method: 'PATCH', body: { qty: Math.max(0, q) } });
+        if (cartId) {
+          const r = await api<any>(`/cart/items/${cartId}`, { method: 'PATCH', body: { qty: next } });
+          if (next === 0) delete cartIds.current[id];
+          else rememberCartIds(r?.items);
+        }
         await syncCart();
       });
     }
@@ -310,11 +334,14 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
   const remove = (id: string) => setQty(id, (linesRef.current.find(l => l.id === id)?.qty ?? 0) - 1);
 
   const removeLine = (id: string) => {
-    const cartId = cartIdOf(id);
     setLines(ls => ls.filter(l => l.id !== id));
     if (loggedInRef.current) {
       run(async () => {
-        if (cartId) await api(`/cart/items/${cartId}`, { method: 'DELETE' });
+        const cartId = cartIdOf(id);
+        if (cartId) {
+          await api(`/cart/items/${cartId}`, { method: 'DELETE' });
+          delete cartIds.current[id];
+        }
         await syncCart();
       });
     }
@@ -322,6 +349,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
 
   const clear = () => {
     setLines([]);
+    cartIds.current = {};
     if (loggedInRef.current) {
       run(async () => {
         await api('/cart', { method: 'DELETE' });
@@ -532,6 +560,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
     setLoggedIn(false);
     setOnboarding({ step: 'checking' });
     setLines([]);
+    cartIds.current = {};
     setServerBill(null);
     setAddresses([]);
     setAddressId('');

@@ -1,6 +1,16 @@
 /** Shared filter + sort for Product Listing and Text Search (modules 14, 23, 24). Filtering and sorting run on the server. */
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { ActivityIndicator, Pressable, ScrollView, StyleSheet, Text, View, useWindowDimensions } from 'react-native';
+import {
+  ActivityIndicator,
+  type NativeScrollEvent,
+  type NativeSyntheticEvent,
+  Pressable,
+  ScrollView,
+  StyleSheet,
+  Text,
+  View,
+  useWindowDimensions,
+} from 'react-native';
 import { Btn } from './components';
 import { BRANDS, CATEGORIES, Product } from './data';
 import { fetchProductsRaw, loadCategories, toPage, type ListQuery } from './api/catalog';
@@ -92,10 +102,13 @@ export function useProductList(base: ListQuery, b: ReturnType<typeof useBrowse>,
   const [loading, setLoading] = useState<'first' | 'more' | null>(null);
   const [error, setError] = useState<string | undefined>();
   const req = useRef(0);
+  /** Set synchronously, so fast scroll events can't start the same page twice before React re-renders. */
+  const busy = useRef(false);
 
   const load = (pg: number) => {
     if (!cacheKey) return;
     const id = ++req.current;
+    busy.current = true;
     setLoading(pg === 1 ? 'first' : 'more');
     setError(undefined);
     fetchProductsRaw({ ...q, page: pg, pageSize: 20 })
@@ -111,7 +124,11 @@ export function useProductList(base: ListQuery, b: ReturnType<typeof useBrowse>,
         setPage(pg);
       })
       .catch(e => id === req.current && setError(errorMessage(e)))
-      .finally(() => id === req.current && setLoading(null));
+      .finally(() => {
+        if (id !== req.current) return;
+        busy.current = false;
+        setLoading(null);
+      });
   };
 
   useEffect(() => {
@@ -133,10 +150,23 @@ export function useProductList(base: ListQuery, b: ReturnType<typeof useBrowse>,
     loading: (loading === 'first' && !first) || loading === 'more',
     error: first ? undefined : error,
     hasMore: items.length < total,
-    more: () => !loading && load(page + 1),
+    more: () => {
+      if (!busy.current && !error && items.length < total) load(page + 1);
+    },
     reload: () => load(1),
   };
 }
+
+/**
+ * ScrollView onScroll handler that loads the next page when the user is ~1.5 screens from the bottom,
+ * so lists keep growing without tapping "Load more". Use with scrollEventThrottle={200}.
+ */
+export const onScrollEnd =
+  (list: { hasMore: boolean; more: () => void }) =>
+  (e: NativeSyntheticEvent<NativeScrollEvent>) => {
+    const { layoutMeasurement, contentOffset, contentSize } = e.nativeEvent;
+    if (list.hasMore && contentOffset.y + layoutMeasurement.height >= contentSize.height - layoutMeasurement.height * 1.5) list.more();
+  };
 
 type B = ReturnType<typeof useBrowse>;
 
@@ -317,8 +347,13 @@ export function ProductGrid({
           <ProductCard key={p.id} p={p} width={cardW} />
         ))}
       </View>
+      {/* More pages load by themselves while scrolling (see onScrollEnd); the button is only a fallback. */}
       {hasMore && onMore ? (
-        <Btn title={loading ? 'Loading…' : 'Load more'} variant="outline" style={{ marginHorizontal: 16, marginTop: 18 }} onPress={onMore} />
+        loading ? (
+          <ActivityIndicator color={C.accent} style={{ marginTop: 18 }} />
+        ) : (
+          <Btn title="Load more" variant="outline" style={{ marginHorizontal: 16, marginTop: 18 }} onPress={onMore} />
+        )
       ) : null}
     </>
   );
