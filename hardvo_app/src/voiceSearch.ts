@@ -58,7 +58,16 @@ const SYNONYMS: Record<string, string> = {
   taala: 'lock', tala: 'lock',
   paip: 'pipe',
   rangai: 'paint', rang: 'paint',
+  // Android's Hindi speech recognizer often answers in Devanagari.
+  'नल': 'tap', 'टोटी': 'tap', 'बत्ती': 'bulb', 'बल्ब': 'bulb', 'तार': 'wire', 'पाइप': 'pipe', 'पेंच': 'screw',
+  'ताला': 'lock', 'कब्जा': 'hinge', 'रंग': 'paint', 'पेंट': 'paint', 'टेप': 'tape', 'स्विच': 'switch', 'पंखा': 'fan',
 };
+
+/** Devanagari filler words (same idea as STOP). */
+const STOP_HI = new Set([
+  'भैया', 'भाई', 'जी', 'यार', 'क्या', 'है', 'हैं', 'हो', 'चाहिए', 'चाहिये', 'मिलेगा', 'मिलेगी', 'दिखाओ', 'बताओ',
+  'दे', 'दो', 'दीजिए', 'मुझे', 'मेरे', 'लिए', 'को', 'का', 'के', 'की', 'से', 'में', 'पर', 'ये', 'यह', 'वो', 'एक', 'कोई', 'कुछ',
+]);
 
 /**
  * Pulls the product keyword(s) out of a spoken sentence.
@@ -70,10 +79,13 @@ const SYNONYMS: Record<string, string> = {
 export function cleanVoiceQuery(raw: string): string {
   const words = (raw || '')
     .toLowerCase()
-    .replace(/[^\p{L}\p{N}\s]/gu, ' ') // drop punctuation, keep letters/numbers (incl. Devanagari)
+    // Drop punctuation but keep letters, numbers, Devanagari vowel signs (\p{M}) and decimals like "1.5".
+    .replace(/(\d)[.,](?=\d)/g, '$1\u0000')
+    .replace(/[^\p{L}\p{M}\p{N}\s\u0000]/gu, ' ')
+    .replace(/\u0000/g, '.')
     .split(/\s+/)
     .filter(Boolean);
-  const kept = words.filter(w => !STOP.has(w)).map(w => SYNONYMS[w] ?? w);
+  const kept = words.filter(w => !STOP.has(w) && !STOP_HI.has(w)).map(w => SYNONYMS[w] ?? w);
   const cleaned = kept.join(' ').trim();
   return cleaned || raw.trim();
 }

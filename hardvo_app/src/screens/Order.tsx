@@ -494,11 +494,12 @@ function useCheckoutLines(): { lines: CartLine[]; buyNow?: string; setQ?: (n: nu
 
 /** Server price summary for the cart or a Buy Now item (module 39 / 40). Falls back to the local estimate while loading. */
 function useQuote(lines: CartLine[], buyNow?: string) {
-  const { quote, billFor, couponApplied, addressId } = useStore();
+  const { quote, billFor, couponCode, addressId } = useStore();
+  // Re-quote when the coupon CODE changes (not just on/off), so switching coupons at checkout updates the total.
   const q = useApi<Quote>(() => quote(buyNow ? { id: buyNow, qty: lines[0]?.qty ?? 1 } : undefined), [
     buyNow,
     buyNow ? lines[0]?.qty : lines.map(l => `${l.id}:${l.qty}`).join(','),
-    couponApplied,
+    couponCode,
     addressId,
   ]);
   return { bill: q.data?.bill ?? billFor(lines), quote: q.data, loading: q.loading, error: q.error, reload: q.reload };
