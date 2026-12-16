@@ -45,38 +45,58 @@ export const mapImageUrl = (latitude: number, longitude: number, w = 400, h = 24
 
 export class LocationError extends Error {}
 
-Geolocation.setRNConfiguration({ skipPermissionRequests: false, authorizationLevel: 'whenInUse', locationProvider: 'auto' });
+// 'playServices' = Google fused location (GPS + Wi-Fi + cell): fast and works indoors. Falls back to the
+// plain Android provider automatically when Play Services is missing.
+Geolocation.setRNConfiguration({ skipPermissionRequests: false, authorizationLevel: 'whenInUse', locationProvider: 'playServices' });
 
-async function ensurePermission() {
-  if (Platform.OS !== 'android') return; // iOS asks on first use (NSLocationWhenInUseUsageDescription)
-  const r = await PermissionsAndroid.request(PermissionsAndroid.PERMISSIONS.ACCESS_FINE_LOCATION, {
-    title: 'Allow location',
-    message: 'HARDVO uses your location to fill in your delivery address.',
-    buttonPositive: 'Allow',
-    buttonNegative: 'Not now',
-  });
-  if (r !== PermissionsAndroid.RESULTS.GRANTED) throw new LocationError('Location permission denied. You can type your address instead.');
+/**
+ * Android 12+ ignores a request for FINE location on its own (no dialog, instant "denied"), so ask for
+ * FINE + COARSE together. The user may pick "Approximate" — that is enough for a delivery address.
+ * Returns true when precise (FINE) location was granted.
+ */
+async function ensurePermission(): Promise<boolean> {
+  if (Platform.OS !== 'android') return true; // iOS asks on first use (NSLocationWhenInUseUsageDescription)
+  const { ACCESS_FINE_LOCATION: FINE, ACCESS_COARSE_LOCATION: COARSE } = PermissionsAndroid.PERMISSIONS;
+  const G = PermissionsAndroid.RESULTS.GRANTED;
+  const [hasFine, hasCoarse] = await Promise.all([PermissionsAndroid.check(FINE), PermissionsAndroid.check(COARSE)]);
+  if (hasFine) return true;
+  const r = await PermissionsAndroid.requestMultiple([FINE, COARSE]);
+  if (r[FINE] === G) return true;
+  if (r[COARSE] === G || hasCoarse) return false;
+  if (r[FINE] === PermissionsAndroid.RESULTS.NEVER_ASK_AGAIN || r[COARSE] === PermissionsAndroid.RESULTS.NEVER_ASK_AGAIN) {
+    throw new LocationError('Location is blocked for HARDVO. Allow it in Settings → Apps → HARDVO → Permissions, or type your address.');
+  }
+  throw new LocationError('Location permission denied. You can type your address instead.');
 }
 
 /** Current GPS position (high accuracy first, then a quicker network fix). */
 export async function currentPosition(): Promise<{ latitude: number; longitude: number }> {
-  await ensurePermission();
+  const precise = await ensurePermission();
   const get = (highAccuracy: boolean) =>
-    new Promise<{ latitude: number; longitude: number }>((resolve, reject) =>
+    new Promise<{ latitude: number; longitude: number }>((resolve, reject) => {
+      const ms = highAccuracy ? 12000 : 10000;
+      // The Play Services provider has no timeout of its own — never leave the button spinning forever.
+      const t = setTimeout(() => reject({ code: 3, message: 'timeout' }), ms + 1000);
       Geolocation.getCurrentPosition(
-        p => resolve({ latitude: p.coords.latitude, longitude: p.coords.longitude }),
-        e => reject(e),
-        { enableHighAccuracy: highAccuracy, timeout: highAccuracy ? 12000 : 8000, maximumAge: 60000 },
-      ),
-    );
+        p => {
+          clearTimeout(t);
+          resolve({ latitude: p.coords.latitude, longitude: p.coords.longitude });
+        },
+        e => {
+          clearTimeout(t);
+          reject(e);
+        },
+        { enableHighAccuracy: highAccuracy, timeout: ms, maximumAge: 60000 },
+      );
+    });
   try {
-    return await get(true);
+    return await get(precise);
   } catch (e: any) {
     if (e?.code === 1) throw new LocationError('Location permission denied. Turn it on in Settings, or type your address.');
     try {
       return await get(false);
     } catch {
-      throw new LocationError('Could not find your location. Check that GPS is on, or type your address.');
+      throw new LocationError('Could not find your location. Check that Location/GPS is on, or type your address.');
     }
   }
 }
