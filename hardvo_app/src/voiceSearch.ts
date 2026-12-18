@@ -69,6 +69,51 @@ const STOP_HI = new Set([
   'दे', 'दो', 'दीजिए', 'मुझे', 'मेरे', 'लिए', 'को', 'का', 'के', 'की', 'से', 'में', 'पर', 'ये', 'यह', 'वो', 'एक', 'कोई', 'कुछ',
 ]);
 
+/** True when a and b differ by at most one inserted, deleted, changed or swapped-adjacent letter. */
+function oneEditApart(a: string, b: string): boolean {
+  if (Math.abs(a.length - b.length) > 1) return false;
+  if (a.length === b.length) {
+    const diff = [...a].map((c, k) => (c === b[k] ? -1 : k)).filter(k => k >= 0);
+    // "dikaho" vs "dikhao": two neighbouring letters swapped
+    if (diff.length === 2 && diff[1] === diff[0] + 1 && a[diff[0]] === b[diff[1]] && a[diff[1]] === b[diff[0]]) return true;
+  }
+  let i = 0;
+  let j = 0;
+  let edits = 0;
+  while (i < a.length && j < b.length) {
+    if (a[i] === b[j]) {
+      i++;
+      j++;
+      continue;
+    }
+    if (++edits > 1) return false;
+    if (a.length > b.length) i++;
+    else if (b.length > a.length) j++;
+    else {
+      i++;
+      j++;
+    }
+  }
+  return edits + (a.length - i) + (b.length - j) <= 1;
+}
+
+/**
+ * Filler words that speech recognition often mishears ("dikhao" → "dihao", "chahiye" → "chahye").
+ * Hand-picked: words like "hello", "price" or "honge" are left out because one letter away are real
+ * products / brands ("cello", "prince", "hinge"). Checked against every word in the live catalogue.
+ */
+const FUZZY_STOP = [
+  'dikhao', 'dikhaiye', 'dikhana', 'dikhado', 'chahiye', 'chahie', 'chaiye', 'bhaiya', 'bhaiyya',
+  'milega', 'milegi', 'bataiye', 'batao', 'mangta', 'available', 'please', 'dekhna', 'mereko', 'haanji',
+];
+
+/**
+ * Filler word, or a slightly misheard long filler word. Short words are matched exactly only, so product
+ * words like "gate", "line" or "seat" are never mistaken for filler.
+ */
+const isFiller = (w: string) =>
+  STOP.has(w) || STOP_HI.has(w) || (!SYNONYMS[w] && w.length >= 5 && !/\d/.test(w) && FUZZY_STOP.some(s => oneEditApart(w, s)));
+
 /**
  * Pulls the product keyword(s) out of a spoken sentence.
  *  "bhaiya tape hain kya"  -> "tape"
@@ -85,7 +130,7 @@ export function cleanVoiceQuery(raw: string): string {
     .replace(/\u0000/g, '.')
     .split(/\s+/)
     .filter(Boolean);
-  const kept = words.filter(w => !STOP.has(w) && !STOP_HI.has(w)).map(w => SYNONYMS[w] ?? w);
+  const kept = words.filter(w => !isFiller(w)).map(w => SYNONYMS[w] ?? w);
   const cleaned = kept.join(' ').trim();
   return cleaned || raw.trim();
 }

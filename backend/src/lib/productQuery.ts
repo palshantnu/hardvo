@@ -6,7 +6,7 @@ import type { Db } from '../db/pool';
 import { inList } from '../db/pool';
 import type { AppPrincipal } from './auth';
 import { computePrice, CUSTOMER_PRICE_EXPR, isAvailable, loadPartnerPrices, PRODUCT_PRICE_COLS, STOCK_APPLY_SQL, STOCK_EXPR, type ProductRow } from './pricing';
-import { fuzzyProductMatch } from './fuzzySearch';
+import { ACCESSORY_WORDS, analyzeQuery, cleanSearchText, fuzzyProductMatch } from './fuzzySearch';
 
 export type ListFilter = {
   q?: string;
@@ -41,18 +41,60 @@ export async function listProducts(dbx: Db, f: ListFilter, user: AppPrincipal | 
   const params: Record<string, unknown> = {};
   const where: string[] = ['ISNULL(p.Status, 1) = 1'];
 
-  if (f.q?.trim()) {
-    params.q = `%${likeEscape(f.q.trim())}%`;
-    params.qStart = `${likeEscape(f.q.trim())}%`;
-    const fuzzy = fuzzyProductMatch(f.q);
-    Object.assign(params, fuzzy.params);
-    where.push(`(p.ProductName LIKE @q OR p.SKU LIKE @q OR p.SearchKeywords LIKE @q OR p.Tags LIKE @q
+  // Search relevance (higher = first) and whether the product really matches the words (not only "sounds like").
+  let scoreSql = '0';
+  let literalSql = '1';
+  const q = f.q?.trim() ? cleanSearchText(f.q) : '';
+  if (q) {
+    params.q = `%${likeEscape(q)}%`;
+    params.qStart = `${likeEscape(q)}%`;
+    // CORE words say what the product is ("paint", "toilet seat"); ATTRIBUTES refine it ("blue", "20 ltr").
+    const { core, attrs } = analyzeQuery(q);
+    core.forEach((w, i) => (params[`c${i}`] = `%${likeEscape(w)}%`));
+    attrs.forEach((forms, i) => forms.forEach((w, k) => (params[`a${i}_${k}`] = `%${likeEscape(w)}%`)));
+    const attrLike = (col: string, i: number) => `(${attrs[i].map((_, k) => `${col} LIKE @a${i}_${k}`).join(' OR ')})`;
+    // Accessory words that weren't searched for push parts below the main product (see ACCESSORY_WORDS).
+    const searched = q.toLowerCase();
+    const accessories = ACCESSORY_WORDS.filter(a => !searched.includes(a));
+    // Fixed list of plain words (no user input), matched as whole words: "cap" must not hit "capacity".
+    const spaced = `CONCAT(' ', p.ProductName, ' ')`;
+    const isAccessory = accessories.length
+      ? `(${accessories.map(a => `${spaced} LIKE '%[^a-z]${a}[^a-z]%' OR ${spaced} LIKE '%[^a-z]${a}s[^a-z]%'`).join(' OR ')})`
+      : '1 = 0';
+    const text = `CONCAT(p.ProductName, ' ', ISNULL(b.BrandName, ''), ' ', ISNULL(p.SKU, ''), ' ', ISNULL(p.SearchKeywords, ''), ' ', ISNULL(p.Tags, ''), ' ', ISNULL(p.AISearchLabels, ''))`;
+    // The product's category / subcategory name counts too: "paint" finds every item in the Paint category.
+    const inCategory = (prm: string) => `(EXISTS (SELECT 1 FROM ProductCategories pc JOIN Category c ON c.Id = pc.CategoryId
+          WHERE pc.ProductId = p.Id AND (c.CategoryName LIKE ${prm} OR c.ShortName LIKE ${prm}))
+        OR EXISTS (SELECT 1 FROM Category c WHERE ${csvHas('p.CategoryId', 'c.Id')} AND (c.CategoryName LIKE ${prm} OR c.ShortName LIKE ${prm}))
+        OR EXISTS (SELECT 1 FROM SubCategory s WHERE ${csvHas('p.SubCategoryId', 's.Id')} AND s.SubCategoryName LIKE ${prm}))`;
+    // Colour / size written on a variant ("Blue", "20 Ltr").
+    const inVariantAny = (i: number) => `EXISTS (SELECT 1 FROM ProductVariants v WHERE v.ProductId = p.Id
+        AND (${attrLike('v.Color', i)} OR ${attrLike('v.VariantValue', i)} OR ${attrLike('v.VariantName', i)} OR ${attrLike('v.Size', i)}))`;
+    const total = (list: unknown[], expr: (i: number) => string) => (list.length ? `(${list.map((_, i) => expr(i)).join(' + ')})` : '0');
+    const coreHits = total(core, i => `CASE WHEN ${text} LIKE @c${i} OR ${inCategory(`@c${i}`)} THEN 1 ELSE 0 END`);
+    const coreInName = total(core, i => `CASE WHEN p.ProductName LIKE @c${i} THEN 1 ELSE 0 END`);
+
+    // Phrase anywhere (name, SKU, keywords, tags, brand, variant SKU, category) — the old rule.
+    const phrase = `(p.ProductName LIKE @q OR p.SKU LIKE @q OR p.SearchKeywords LIKE @q OR p.Tags LIKE @q
       OR p.AISearchLabels LIKE @q OR b.BrandName LIKE @q
       OR EXISTS (SELECT 1 FROM ProductVariants sv WHERE sv.ProductId = p.Id AND sv.SKU LIKE @q)
       OR EXISTS (SELECT 1 FROM ProductTags t WHERE t.ProductId = p.Id AND t.TagName LIKE @q)
       OR EXISTS (SELECT 1 FROM ProductCategories pc JOIN Category c ON c.Id = pc.CategoryId
-                 WHERE pc.ProductId = p.Id AND c.CategoryName LIKE @q)
-      OR ${fuzzy.sql})`);
+                 WHERE pc.ProductId = p.Id AND c.CategoryName LIKE @q))`;
+    // Real match: the phrase, or every core word (with 2+ core words, all but one — a mis-heard word must not hide everything).
+    const need = core.length >= 2 ? core.length - 1 : core.length;
+    literalSql = `CASE WHEN ${phrase} OR (${core.length} > 0 AND ${coreHits} >= ${need}) THEN 1 ELSE 0 END`;
+
+    scoreSql = `(CASE WHEN p.ProductName LIKE @qStart THEN 1000 WHEN p.ProductName LIKE @q THEN 800 ELSE 0 END
+      + CASE WHEN ${core.length} > 0 AND ${coreInName} = ${core.length} THEN 400 ELSE 0 END
+      + ${total(core, i => `CASE WHEN p.ProductName LIKE @c${i} THEN 200 WHEN ${text} LIKE @c${i} THEN 80 WHEN ${inCategory(`@c${i}`)} THEN 60 ELSE 0 END`)}
+      + ${total(attrs, i => `CASE WHEN ${attrLike('p.ProductName', i)} THEN 150 WHEN ${inVariantAny(i)} THEN 100 WHEN ${attrLike(text, i)} THEN 50 ELSE 0 END`)}
+      - CASE WHEN ${isAccessory} THEN 300 ELSE 0 END)`;
+
+    // "Sounds like" matching (typos) only on the core words, and only used when nothing matches for real (see `ranked` below).
+    const fuzzy = fuzzyProductMatch(core.join(' '));
+    Object.assign(params, fuzzy.params);
+    where.push(`(${literalSql} = 1 OR ${fuzzy.sql})`);
   }
   if (f.categoryId) {
     params.cat = f.categoryId;
@@ -86,7 +128,7 @@ export async function listProducts(dbx: Db, f: ListFilter, user: AppPrincipal | 
   if (f.inStock) outer.push('(Stock IS NULL OR Stock > 0)');
 
   const order = {
-    relevance: f.q ? `CASE WHEN ProductName LIKE @qStart THEN 0 WHEN ProductName LIKE @q THEN 1 ELSE 2 END, SearchPriority DESC, Id DESC` : `SearchPriority DESC, Id DESC`,
+    relevance: q ? `SearchScore DESC, SearchPriority DESC, Id DESC` : `SearchPriority DESC, Id DESC`,
     price_asc: 'CASE WHEN ListPrice > 0 THEN 0 ELSE 1 END, ListPrice ASC, Id DESC',
     price_desc: 'CASE WHEN ListPrice > 0 THEN 0 ELSE 1 END, ListPrice DESC, Id DESC',
     newest: 'CreatedDate DESC, Id DESC',
@@ -103,7 +145,7 @@ export async function listProducts(dbx: Db, f: ListFilter, user: AppPrincipal | 
 
   const rows = await dbx.query<ProductRow & { ListPrice: number | null; Stock: number | null; VariantCount: number; Rating: number | null; Reviews: number; Total: number }>(
     `WITH base AS (
-       SELECT ${PRODUCT_PRICE_COLS}, p.SearchPriority, p.CreatedDate, p.IsFeatured, p.IsTrending, p.IsNewArrival,
+       SELECT ${PRODUCT_PRICE_COLS}, p.SearchPriority, ${scoreSql} AS SearchScore, ${literalSql} AS LiteralMatch, p.CreatedDate, p.IsFeatured, p.IsTrending, p.IsNewArrival,
               pv.VariantCount, pv.MinVariantPrice,
               ${CUSTOMER_PRICE_EXPR} AS ListPrice, ${STOCK_EXPR} AS Stock,
               rv.Rating, ISNULL(rv.Reviews, 0) AS Reviews,
@@ -115,9 +157,11 @@ export async function listProducts(dbx: Db, f: ListFilter, user: AppPrincipal | 
                     FROM ProductReviews r WHERE r.ProductId = p.Id AND r.Status = 1) rv
        OUTER APPLY (SELECT TOP 1 i.ImageUrl FROM ProductImages i WHERE i.ProductId = p.Id ORDER BY ISNULL(i.IsDefault, 0) DESC, i.Id) img
        WHERE ${where.join(' AND ')}
-     )
-     SELECT *, COUNT(*) OVER () AS Total FROM base
-     ${outer.length ? `WHERE ${outer.join(' AND ')}` : ''}
+     ),
+     -- Typo matches ("sounds like") are shown only when no product matches the words for real.
+     ranked AS (SELECT *, MAX(LiteralMatch) OVER () AS AnyLiteral FROM base)
+     SELECT *, COUNT(*) OVER () AS Total FROM ranked
+     WHERE (LiteralMatch = 1 OR AnyLiteral = 0)${outer.length ? ` AND ${outer.join(' AND ')}` : ''}
      ORDER BY ${orderBy}
      OFFSET @off ROWS FETCH NEXT @ps ROWS ONLY`,
     params,
