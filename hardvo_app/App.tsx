@@ -21,6 +21,7 @@ import { LoginScreen, OnboardingGate, OtpScreen, PartnerFormScreen, SessionExpir
 import { CategoriesScreen, HomeScreen, ProductListScreen } from './src/screens/Shop';
 import { ProductDetailScreen } from './src/screens/Catalog';
 import { SearchScreen } from './src/screens/Search';
+import { AssistantScreen, AssistantFab } from './src/screens/Assistant';
 import { Store3DScreen } from './src/screens/Store3D';
 import {
   AddressesScreen,
@@ -58,6 +59,7 @@ const SCREENS: Record<RouteName, React.ComponentType> = {
   ProductList: ProductListScreen,
   ProductDetail: ProductDetailScreen,
   Search: SearchScreen,
+  Assistant: AssistantScreen,
   Store3D: Store3DScreen,
   Location: LocationScreen,
   Cart: CartScreen,
@@ -100,6 +102,7 @@ function App() {
       <SafeAreaProvider>
         <StoreProvider>
           <NavProvider initial={initial} screens={SCREENS}>
+            <AssistantFab />
             <OnboardingGate />
             <SessionExpiredModal />
           </NavProvider>

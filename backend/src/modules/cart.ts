@@ -47,7 +47,7 @@ export async function trackCart(
   }
 }
 
-async function cartView(u: AppPrincipal) {
+export async function cartView(u: AppPrincipal) {
   const lines = await resolveLines(db, await cartLines(db, u.customerId), u);
   const autoCoupon = await bestAutoCoupon(db, u, lines);
   return {
@@ -55,6 +55,52 @@ async function cartView(u: AppPrincipal) {
     hasProblems: lines.some(l => l.problem),
     bill: buildBill(lines, autoCoupon),
   };
+}
+
+/**
+ * Add a product to the cart, or increase its quantity if it's already there. Throws HttpError on any
+ * stock / availability problem (same rules as the route). Returns whether a brand-new row was created.
+ * Shared by the POST /cart/items route and the AI assistant's add_to_cart tool.
+ */
+export async function addToCart(req: Request | null, u: AppPrincipal, input: { productId: number; variantId?: number | null; qty: number }) {
+  const variantId = input.variantId ?? null;
+  const existing = await db.one<{ Id: number; Quantity: number }>(
+    `SELECT TOP 1 Id, Quantity FROM Cart WHERE UserId = @cid AND ProductId = @pid AND ISNULL(ProductVariantId, 0) = ISNULL(@vid, 0)`,
+    { cid: u.customerId, pid: input.productId, vid: variantId },
+  );
+  const newQty = Math.min(MAX_QTY, (existing?.Quantity ?? 0) + input.qty);
+
+  const [line] = await resolveLines(db, [{ productId: input.productId, variantId, qty: newQty }], u);
+  if (line.problem === 'PRODUCT_UNAVAILABLE' || line.problem === 'VARIANT_UNAVAILABLE') throw notFound('This product is no longer available');
+  if (line.problem === 'VARIANT_REQUIRED') throw badRequest('Please select a variant / size');
+  if (line.problem === 'NO_PRICE') throw conflict('This product is not available for sale right now');
+  if (line.problem === 'OUT_OF_STOCK') throw conflict('Out of stock');
+  if (line.problem === 'INSUFFICIENT_STOCK') throw conflict('Requested quantity is not available; reduce the quantity and try again.');
+
+  if (existing) {
+    await db.exec(`UPDATE Cart SET Quantity = @q, UpdatedDate = GETDATE() WHERE Id = @id`, { q: newQty, id: existing.Id });
+  } else {
+    await db.exec(`INSERT INTO Cart (UserId, ProductId, ProductVariantId, Quantity, CreatedDate) VALUES (@cid, @pid, @vid, @q, GETDATE())`, { cid: u.customerId, pid: input.productId, vid: variantId, q: newQty });
+  }
+  await trackCart(db, req, u.customerId, input.productId, variantId, newQty, CART_STATUS.IN_CART);
+  return { created: !existing };
+}
+
+/** Change a cart line's quantity (0 removes it). Throws HttpError if the line isn't the user's or stock is short. */
+export async function changeCartQty(req: Request | null, u: AppPrincipal, cartId: number, qty: number) {
+  const row = await ownedCartRow(u.customerId, cartId);
+  if (qty === 0) {
+    await db.exec(`DELETE FROM Cart WHERE Id = @id`, { id: row.Id });
+    await trackCart(db, req, u.customerId, row.ProductId, row.ProductVariantId, 0, CART_STATUS.REMOVED);
+    return;
+  }
+  if (qty > row.Quantity) {
+    const [line] = await resolveLines(db, [{ productId: row.ProductId, variantId: row.ProductVariantId, qty }], u);
+    if (line.problem === 'INSUFFICIENT_STOCK' || line.problem === 'OUT_OF_STOCK')
+      throw conflict('Requested quantity is not available; reduce the quantity and try again.');
+  }
+  await db.exec(`UPDATE Cart SET Quantity = @q, UpdatedDate = GETDATE() WHERE Id = @id`, { q: qty, id: row.Id });
+  await trackCart(db, req, u.customerId, row.ProductId, row.ProductVariantId, qty, CART_STATUS.IN_CART);
 }
 
 /** GET /cart — items, live prices/stock and cart total (36). */
@@ -72,31 +118,8 @@ const addBody = z.object({
 cartRouter.post('/items', async (req, res) => {
   const u = appUser(req);
   const body = parse(addBody, req.body);
-  const variantId = body.variantId ?? null;
-
-  const existing = await db.one<{ Id: number; Quantity: number }>(
-    `SELECT TOP 1 Id, Quantity FROM Cart WHERE UserId = @cid AND ProductId = @pid AND ISNULL(ProductVariantId, 0) = ISNULL(@vid, 0)`,
-    { cid: u.customerId, pid: body.productId, vid: variantId },
-  );
-  const newQty = Math.min(MAX_QTY, (existing?.Quantity ?? 0) + body.qty);
-
-  const [line] = await resolveLines(db, [{ productId: body.productId, variantId, qty: newQty }], u);
-  if (line.problem === 'PRODUCT_UNAVAILABLE' || line.problem === 'VARIANT_UNAVAILABLE') throw notFound('This product is no longer available');
-  if (line.problem === 'VARIANT_REQUIRED') throw badRequest('Please select a variant / size');
-  if (line.problem === 'NO_PRICE') throw conflict('This product is not available for sale right now');
-  if (line.problem === 'OUT_OF_STOCK') throw conflict('Out of stock');
-  if (line.problem === 'INSUFFICIENT_STOCK') throw conflict('Requested quantity is not available; reduce the quantity and try again.');
-
-  if (existing) {
-    await db.exec(`UPDATE Cart SET Quantity = @q, UpdatedDate = GETDATE() WHERE Id = @id`, { q: newQty, id: existing.Id });
-  } else {
-    await db.exec(
-      `INSERT INTO Cart (UserId, ProductId, ProductVariantId, Quantity, CreatedDate) VALUES (@cid, @pid, @vid, @q, GETDATE())`,
-      { cid: u.customerId, pid: body.productId, vid: variantId, q: newQty },
-    );
-  }
-  await trackCart(db, req, u.customerId, body.productId, variantId, newQty, CART_STATUS.IN_CART);
-  res.status(existing ? 200 : 201).json(await cartView(u));
+  const { created } = await addToCart(req, u, { productId: body.productId, variantId: body.variantId ?? null, qty: body.qty });
+  res.status(created ? 201 : 200).json(await cartView(u));
 });
 
 const itemParams = z.object({ cartId: z.coerce.number().int().positive() });
@@ -115,20 +138,7 @@ cartRouter.patch('/items/:cartId', async (req, res) => {
   const u = appUser(req);
   const { cartId } = parse(itemParams, req.params);
   const { qty } = parse(z.object({ qty: z.number().int().min(0).max(MAX_QTY) }), req.body);
-  const row = await ownedCartRow(u.customerId, cartId);
-
-  if (qty === 0) {
-    await db.exec(`DELETE FROM Cart WHERE Id = @id`, { id: row.Id });
-    await trackCart(db, req, u.customerId, row.ProductId, row.ProductVariantId, 0, CART_STATUS.REMOVED);
-    return res.json(await cartView(u));
-  }
-  if (qty > row.Quantity) {
-    const [line] = await resolveLines(db, [{ productId: row.ProductId, variantId: row.ProductVariantId, qty }], u);
-    if (line.problem === 'INSUFFICIENT_STOCK' || line.problem === 'OUT_OF_STOCK')
-      throw conflict('Requested quantity is not available; reduce the quantity and try again.');
-  }
-  await db.exec(`UPDATE Cart SET Quantity = @q, UpdatedDate = GETDATE() WHERE Id = @id`, { q: qty, id: row.Id });
-  await trackCart(db, req, u.customerId, row.ProductId, row.ProductVariantId, qty, CART_STATUS.IN_CART);
+  await changeCartQty(req, u, cartId, qty);
   res.json(await cartView(u));
 });
 
@@ -136,9 +146,7 @@ cartRouter.patch('/items/:cartId', async (req, res) => {
 cartRouter.delete('/items/:cartId', async (req, res) => {
   const u = appUser(req);
   const { cartId } = parse(itemParams, req.params);
-  const row = await ownedCartRow(u.customerId, cartId);
-  await db.exec(`DELETE FROM Cart WHERE Id = @id`, { id: row.Id });
-  await trackCart(db, req, u.customerId, row.ProductId, row.ProductVariantId, 0, CART_STATUS.REMOVED);
+  await changeCartQty(req, u, cartId, 0);
   res.json(await cartView(u));
 });
 

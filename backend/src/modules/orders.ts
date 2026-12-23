@@ -47,7 +47,7 @@ async function ownAddress(dbx: Db, customerId: number, addressId: number) {
   return a;
 }
 
-async function priceCheckout(dbx: Db, u: AppPrincipal, inputs: LineInput[], couponCode: string | undefined, tip: number) {
+export async function priceCheckout(dbx: Db, u: AppPrincipal, inputs: LineInput[], couponCode: string | undefined, tip: number) {
   const lines = await resolveLines(dbx, inputs, u);
   let coupon: AppliedCoupon | null = null;
   let couponError: string | null = null;
@@ -64,7 +64,7 @@ async function priceCheckout(dbx: Db, u: AppPrincipal, inputs: LineInput[], coup
   return { lines, coupon, couponError, bill: buildBill(lines, coupon, tip) };
 }
 
-const problemsOf = (lines: ResolvedLine[]) =>
+export const problemsOf = (lines: ResolvedLine[]) =>
   lines.filter(l => l.problem).map(l => ({ productId: l.productId, variantId: l.variantId, name: l.name, problem: l.problem, requested: l.qty }));
 
 const isOnlineMethod = (m: string | null) => !!m && ONLINE_PAYMENT_METHODS.includes(m);

@@ -351,6 +351,9 @@ export async function searchByImage(
   if (crop) form.append('crop', [crop.x, crop.y, crop.w, crop.h].map(n => n.toFixed(4)).join(','));
   return api<{ query: string }>('/search/image', { method: 'POST', body: form });
 }
+/** Pull the product keyword out of a spoken sentence via the backend (Gemini); the provider key stays server-side. */
+export const voiceSearchQuery = (text: string) =>
+  api<{ query: string }>('/search/voice', { method: 'POST', body: { text } }).then(r => (r.query ?? '').trim());
 export const store3dProducts = (key: string, pageSize = 30) => fetchStore3dRaw(key, pageSize).then(mapStore3d);
 
 export type Offer = {

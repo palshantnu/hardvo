@@ -54,9 +54,25 @@ const schema = z.object({
 
   /** Google Maps Platform key (Places autocomplete/details, Geocoding, Static Maps). Used only by /geo. */
   GOOGLE_MAPS_API_KEY: z.string().optional(),
-  /** Private Python image-caption service used by POST /search/image. */
-  PYTHON_VISION_URL: z.string().url().optional(),
-  PYTHON_VISION_TOKEN: z.preprocess(v => (v === '' ? undefined : v), z.string().min(24).optional()),
+  /** Google Gemini key — powers image search (POST /search/image) and voice keyword (POST /search/voice). */
+  GEMINI_API_KEY: z.preprocess(v => (v === '' ? undefined : v), z.string().min(20).optional()),
+  /** Gemini model id. Override if the default is ever retired (see https://ai.google.dev/gemini-api/docs/models). */
+  GEMINI_MODEL: z.string().default('gemini-2.5-flash'),
+  /** Gemini Live model for the voice call (Phase 2). Confirm the current id on the live docs before enabling. */
+  GEMINI_LIVE_MODEL: z.string().default('gemini-live-1'),
+
+  /** AI shopping assistant kill switch. Needs GEMINI_API_KEY too; both must be on for chat / call. */
+  AI_ENABLED: bool,
+  /** Per-user chat messages allowed per day. */
+  AI_DAILY_MSGS: z.coerce.number().default(50),
+  /** Soft monthly spend cap (USD) across all AI usage; chat/call refuse politely once exceeded. */
+  AI_MONTHLY_BUDGET_USD: z.coerce.number().default(20),
+  /** Live call limits (Phase 2). */
+  AI_CALL_MAX_MIN: z.coerce.number().default(5),
+  AI_DAILY_CALL_MIN: z.coerce.number().default(15),
+  /** Rough Gemini token prices (USD per 1M tokens) for cost logging only; tune to your plan. */
+  GEMINI_PRICE_IN_PER_MTOK: z.coerce.number().default(0.1),
+  GEMINI_PRICE_OUT_PER_MTOK: z.coerce.number().default(0.4),
   /** Search bias centre "lat,lng" + radius (m): Noida / Greater Noida. */
   MAPS_BIAS_CENTER: z.string().default('28.5355,77.3910'),
   MAPS_BIAS_RADIUS: z.coerce.number().default(30000),
@@ -87,6 +103,11 @@ export const devBypass = env.AUTH_DEV_BYPASS && !isProd;
 /** Test-code login (any number) is on while AUTH_TEST_OTP is set to at least 6 characters. */
 export const testLoginEnabled = env.AUTH_TEST_OTP.length >= 6;
 export const mapsEnabled = Boolean(env.GOOGLE_MAPS_API_KEY);
-export const imageSearchEnabled = Boolean(env.PYTHON_VISION_URL && env.PYTHON_VISION_TOKEN);
+/** Gemini-backed AI features (image + voice product search) are on while a key is set. */
+export const geminiEnabled = Boolean(env.GEMINI_API_KEY);
+export const imageSearchEnabled = geminiEnabled;
+export const voiceSearchEnabled = geminiEnabled;
+/** AI shopping assistant (chat + live call) is on only with a key AND the kill switch enabled. */
+export const aiEnabled = geminiEnabled && env.AI_ENABLED;
 export const firebaseEnabled = Boolean(env.FIREBASE_PROJECT_ID || env.FIREBASE_SERVICE_ACCOUNT_PATH);
 export const razorpayEnabled = Boolean(env.RAZORPAY_KEY_ID && env.RAZORPAY_KEY_SECRET);

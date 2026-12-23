@@ -31,6 +31,12 @@ const groups: Record<string, Ep[]> = {
     ['GET', '/search/filters', 'Search filters', 'none'],
     ['GET', '/search/suggest?q=ta', 'Search suggestions', 'none'],
     ['POST', '/search/image', 'Image search (multipart: image)', 'optional'],
+    ['POST', '/search/voice', 'Voice search (JSON: { text })', 'optional'],
+  ],
+  'Main App · AI Assistant': [
+    ['POST', '/ai/chat', 'Chat (SSE: meta/status/delta/cards/action/done)', 'optional', { message: 'bhaiya 2 inch pvc elbow 10 piece cart me daal do' }],
+    ['POST', '/ai/tools/search_products', 'Run one tool (search_products)', 'app', { args: { query: 'pvc elbow' } }],
+    ['POST', '/ai/tools/view_cart', 'Run one tool (view_cart)', 'app', { args: {} }],
   ],
   'Main App · 3D Store (28–31)': [
     ['GET', '/store3d/sections', '3D sections', 'none'],

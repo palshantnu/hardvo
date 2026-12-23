@@ -16,6 +16,7 @@ import { ordersRouter } from './modules/orders';
 import { deliveryRouter } from './modules/delivery';
 import { geoRouter } from './modules/geo';
 import { onboardingRouter } from './modules/onboarding';
+import { aiRouter } from './modules/ai';
 
 export function createApp() {
   const app = express();
@@ -58,6 +59,7 @@ export function createApp() {
   v1.use('/recently-viewed', recentRouter);
   v1.use('/geo', geoRouter); // Google Maps proxy: address search, reverse geocode, map image
   v1.use('/onboarding', onboardingRouter); // role choice + partner / AOA-RWA registration
+  v1.use('/ai', aiRouter); // AI shopping assistant (chat); optional login on /ai/chat
   v1.use('/cart', cartRouter);
   v1.use('/', catalogRouter); // /categories, /brands, /products, /search, /store3d
   v1.use('/', accountRouter); // /addresses, /profile

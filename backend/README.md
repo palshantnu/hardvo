@@ -22,21 +22,14 @@ npm run dev               # http://localhost:4000  (GET /health checks the DB co
 
 Docker: `docker build -t hardvo-backend . && docker run --env-file .env -p 4000:4000 hardvo-backend`
 
-## Custom Python photo search
+## AI photo & voice search (Google Gemini)
 
-`POST /search/image` forwards the uploaded photo to the FastAPI service in [`python_vision/`](python_vision/). The service uses the open source BLIP image-captioning model on CPU and returns a short caption; the Node API uses that caption with the existing product text search. No OpenAI key is needed. The model downloads on first startup and stays loaded for later requests.
+Both AI search features call Google Gemini directly from the Node backend — there is no separate service to deploy, and the API key never leaves the server.
 
-Install and start the vision service from `backend/python_vision`:
+- `POST /search/image` (multipart: `image`, optional `crop`) — Gemini names the product in the photo; the Node API runs that name through the existing product text search. `crop` ("x,y,w,h" as fractions) is passed to the model as a spatial hint for the one product the user boxed.
+- `POST /search/voice` (JSON: `{ text }`) — Gemini extracts the product keyword from a spoken sentence (often Hindi/Hinglish), e.g. "bhaiya tape hain kya" → "tape". The app falls back to an on-device cleaner when offline.
 
-```bash
-python -m venv .venv
-# Activate .venv, then:
-pip install -r requirements.txt
-set HARDVO_VISION_TOKEN=replace-with-a-random-secret-of-at-least-24-characters
-uvicorn app:app --host 127.0.0.1 --port 8001
-```
-
-On macOS/Linux, use `export HARDVO_VISION_TOKEN=...` instead of `set`. Set the same secret in the Node backend's `PYTHON_VISION_TOKEN`, and set `PYTHON_VISION_URL` to the private URL reachable by the Node service. Keep the Python port private. Since production currently runs Node under Plesk/iisnode, deploy this Python ASGI service on a host/runtime that can keep it running and allow the Node backend to reach it. Photo search remains unavailable until both settings are configured.
+Set `GEMINI_API_KEY` in the backend `.env` (get a key at <https://aistudio.google.com/apikey>). Optionally override `GEMINI_MODEL` (default `gemini-3.6-flash`) if that model is ever retired — see <https://ai.google.dev/gemini-api/docs/models>. Both features return `501 NOT_CONFIGURED` until the key is set.
 
 ## Configuration you must provide
 

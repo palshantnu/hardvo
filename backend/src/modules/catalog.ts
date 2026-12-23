@@ -7,11 +7,12 @@ import multer from 'multer';
 import { z } from 'zod';
 import { db } from '../db/pool';
 import { optionalApp } from '../lib/auth';
-import { badRequest, HttpError, notConfigured, notFound } from '../lib/errors';
+import { badRequest, notConfigured, notFound } from '../lib/errors';
 import { computePrice, isAvailable, inventoryStock, loadPartnerPrices, PRODUCT_PRICE_COLS, VARIANT_COLS, variantLabel, type ProductRow, type VariantRow } from '../lib/pricing';
 import { listProducts, type ListFilter } from '../lib/productQuery';
 import { parse, pageQuery } from '../lib/validate';
-import { env, imageSearchEnabled } from '../config/env';
+import { env, imageSearchEnabled, voiceSearchEnabled } from '../config/env';
+import { captionProduct, voiceKeyword } from '../lib/gemini';
 import { htmlToText } from '../lib/text';
 import { fuzzyProductMatch } from '../lib/fuzzySearch';
 import { STORE_3D_SECTIONS } from '../config/constants';
@@ -160,31 +161,20 @@ catalogRouter.post('/search/image', imageSearchLimiter, imageUpload.single('imag
       ? cropParts.map(n => n.toFixed(4)).join(',')
       : null;
 
-  let upstream: Response;
-  try {
-    const form = new FormData();
-    form.append('image', new Blob([new Uint8Array(image.buffer)], { type: image.mimetype }), image.originalname || 'photo');
-    if (crop) form.append('crop', crop);
-    upstream = await fetch(`${env.PYTHON_VISION_URL!.replace(/\/$/, '')}/caption`, {
-      method: 'POST',
-      headers: { Authorization: `Bearer ${env.PYTHON_VISION_TOKEN}` },
-      signal: AbortSignal.timeout(60_000),
-      body: form,
-    });
-  } catch {
-    throw new HttpError(502, 'VISION_UNAVAILABLE', 'Photo search is temporarily unavailable. Please try again.');
-  }
-  if (!upstream.ok) {
-    // Do not return service error details or the submitted image to the client.
-    console.error(`[POST /search/image] Python vision service returned ${upstream.status}`);
-    throw new HttpError(502, 'VISION_UNAVAILABLE', 'Photo search is temporarily unavailable. Please try again.');
-  }
-
-  const result: any = await upstream.json().catch(() => null);
-  const query = typeof result?.query === 'string' ? result.query.trim().replace(/^['"`]|['"`]$/g, '').trim().slice(0, 120) : '';
+  const query = await captionProduct(image.buffer.toString('base64'), image.mimetype, crop);
   if (!query) {
     throw badRequest('We could not identify a product in that photo. Try a clearer photo.');
   }
+  res.json({ query });
+});
+
+// Voice search (27): the app sends the spoken sentence; Gemini returns the product keyword to search for.
+const voiceSearchLimiter = rateLimit({ windowMs: 60_000, limit: 30, standardHeaders: 'draft-8', legacyHeaders: false });
+catalogRouter.post('/search/voice', voiceSearchLimiter, async (req, res) => {
+  const text = String(req.body?.text ?? '').trim();
+  if (!text) throw badRequest('Say what you are looking for.');
+  if (!voiceSearchEnabled) throw notConfigured('Voice search is not available yet. Please try text search instead.');
+  const query = await voiceKeyword(text.slice(0, 300));
   res.json({ query });
 });
 

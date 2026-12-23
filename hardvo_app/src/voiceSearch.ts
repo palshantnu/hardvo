@@ -12,7 +12,7 @@ export type VoiceError = { message: string };
 const native = NativeModules.VoiceSearch as VoiceSearchNative | undefined;
 export const voiceSearchEvents = native ? new NativeEventEmitter(native as any) : null;
 
-export async function startVoiceSearch() {
+export async function startVoiceSearch(locale: string = 'en-IN') {
   if (!native) throw new Error('Voice search is unavailable. Rebuild the app and try again.');
   if (Platform.OS === 'android') {
     const permission = await PermissionsAndroid.request(PermissionsAndroid.PERMISSIONS.RECORD_AUDIO, {
@@ -25,7 +25,7 @@ export async function startVoiceSearch() {
       throw new Error('Allow microphone access to use voice search.');
     }
   }
-  await native.startListening('en-IN');
+  await native.startListening(locale);
 }
 
 export const stopVoiceSearch = () => native?.stopListening();

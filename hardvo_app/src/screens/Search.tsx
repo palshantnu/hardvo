@@ -6,7 +6,7 @@ import { FilterSortBar, onScrollEnd, ProductGrid, useBrowse, useProductList } fr
 import { PhotoCropSheet, type Crop } from '../photoCrop';
 import { CartBar, CircleBtn, Screen } from '../components';
 import { CATEGORIES, TRENDING } from '../data';
-import { loadCategories, searchByImage, searchSuggest } from '../api/catalog';
+import { loadCategories, searchByImage, searchSuggest, voiceSearchQuery } from '../api/catalog';
 import { Icon } from '../icons';
 import { useNav } from '../nav';
 import { errorMessage, ApiError } from '../api/client';
@@ -37,6 +37,8 @@ export function SearchScreen() {
   const [voiceListening, setVoiceListening] = useState(false);
   const [voiceTranscript, setVoiceTranscript] = useState('');
   const [imageBusy, setImageBusy] = useState(false);
+  /** True while the backend (Gemini) is picking the product keyword out of the spoken sentence. */
+  const [voiceResolving, setVoiceResolving] = useState(false);
   /** Photo waiting for the user to select the product in it. */
   const [photo, setPhoto] = useState<Asset | null>(null);
   const storeActions = useRef({ pushRecent });
@@ -61,11 +63,24 @@ export function SearchScreen() {
       if (!transcript) return;
       if (event.isFinal) {
         setVoiceListening(false);
-        setVoiceTranscript('');
-        // Pull the product keyword out of the spoken sentence ("bhaiya tape hain kya" -> "tape") and search that.
-        const query = cleanVoiceQuery(transcript);
-        setQ(query);
-        storeActions.current.pushRecent(query.toLowerCase());
+        const said = transcript;
+        // Keep showing what they said while the backend (Gemini) pulls the product keyword out of the sentence.
+        setVoiceTranscript(said);
+        setVoiceResolving(true);
+        void (async () => {
+          // On-device cleaner ("bhaiya tape hain kya" -> "tape") is the offline fallback; Gemini is smarter when online.
+          let query = cleanVoiceQuery(said);
+          try {
+            const smart = await voiceSearchQuery(said);
+            if (smart) query = smart;
+          } catch {
+            // keep the on-device result
+          }
+          setVoiceResolving(false);
+          setVoiceTranscript('');
+          setQ(query);
+          storeActions.current.pushRecent(query.toLowerCase());
+        })();
       } else {
         setVoiceTranscript(transcript);
       }
@@ -225,11 +240,17 @@ export function SearchScreen() {
         </View>
       </View>
 
-      {voiceListening || voiceTranscript ? (
+      {voiceListening || voiceResolving || voiceTranscript ? (
         <View style={st.voiceStatus}>
-          {voiceListening ? <ActivityIndicator size="small" color={C.accent} /> : null}
+          {voiceListening || voiceResolving ? <ActivityIndicator size="small" color={C.accent} /> : null}
           <Text style={st.voiceStatusText} numberOfLines={1}>
-            {voiceListening ? (voiceTranscript ? `Listening · ${voiceTranscript}` : 'Listening… speak now') : `Searching for “${voiceTranscript}”`}
+            {voiceListening
+              ? voiceTranscript
+                ? `Listening · ${voiceTranscript}`
+                : 'Listening… speak now'
+              : voiceResolving
+                ? `Finding “${voiceTranscript}”…`
+                : `Searching for “${voiceTranscript}”`}
           </Text>
           {voiceListening ? <Pressable onPress={() => stopVoiceSearch()} hitSlop={8}><Text style={{ color: C.accent, fontWeight: '800' }}>Done</Text></Pressable> : null}
         </View>

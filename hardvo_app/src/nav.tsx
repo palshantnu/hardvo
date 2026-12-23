@@ -11,6 +11,7 @@ export type RouteName =
   | 'ProductList'
   | 'ProductDetail'
   | 'Search'
+  | 'Assistant'
   | 'Store3D'
   | 'Location'
   | 'Cart'
