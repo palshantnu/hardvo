@@ -3,6 +3,7 @@ import {
   ActivityIndicator,
   Image,
   Linking,
+  Modal,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -101,8 +102,8 @@ const stockIssues = (lines: CartLine[]) => lines.filter(l => !!l.problem || getP
 /* ---------- Coupon box — same flow as the website cart ---------- */
 
 function CouponBox({ itemTotal, discount }: { itemTotal: number; discount: number }) {
-  const nav = useNav();
   const { couponCode, applyCoupon, couponError, couponOffer, offers, loggedIn } = useStore();
+  const [showCoupons, setShowCoupons] = useState(false);
   const [text, setText] = useState(couponCode ?? '');
   useEffect(() => setText(couponCode ?? ''), [couponCode]);
   const min = Number(couponOffer?.minOrderAmount ?? 0);
@@ -165,9 +166,19 @@ function CouponBox({ itemTotal, discount }: { itemTotal: number; discount: numbe
       {/* One-tap coupons, like Zepto / Blinkit: no need to open Offers and copy a code. */}
       <OfferChips onPick={code => applyCoupon(code)} active={couponCode} />
 
-      <Pressable style={st.offersBtn} onPress={() => nav.push('Offers')}>
-        <Text style={{ color: '#FFFFFF', fontWeight: '800', fontSize: 15 }}>🎁 View available offers</Text>
+      <Pressable style={st.offersBtn} onPress={() => setShowCoupons(true)}>
+        <Text style={{ color: '#FFFFFF', fontWeight: '800', fontSize: 15 }}>🎁 Available coupons</Text>
       </Pressable>
+
+      <AvailableCouponsModal
+        visible={showCoupons}
+        onClose={() => setShowCoupons(false)}
+        activeCode={couponCode}
+        onApply={code => {
+          setShowCoupons(false);
+          applyCoupon(code);
+        }}
+      />
     </Card>
   );
 }
@@ -196,6 +207,81 @@ function OfferChips({ onPick, active }: { onPick: (code: string) => void; active
     </ScrollView>
   );
 }
+
+/** Website-style "Available Coupons" popup — the live Coupons table, tap APPLY to use one. */
+function AvailableCouponsModal({
+  visible,
+  onClose,
+  activeCode,
+  onApply,
+}: {
+  visible: boolean;
+  onClose: () => void;
+  activeCode?: string | null;
+  onApply: (code: string) => void;
+}) {
+  const { offers } = useStore();
+  return (
+    <Modal visible={visible} transparent animationType="fade" statusBarTranslucent onRequestClose={onClose}>
+      <Pressable style={cm.backdrop} onPress={onClose}>
+        {/* Inner press catcher so taps inside the sheet don't close it. */}
+        <Pressable style={cm.sheet} onPress={() => undefined}>
+          <View style={cm.header}>
+            <Text style={cm.headerTitle}>🎁  Available Coupons</Text>
+            <Pressable onPress={onClose} hitSlop={10}>
+              <Icon name="x" size={22} color="#FFFFFF" />
+            </Pressable>
+          </View>
+          <ScrollView style={{ maxHeight: 460 }} contentContainerStyle={{ padding: 16, gap: 14 }} showsVerticalScrollIndicator={false}>
+            {offers.length === 0 ? (
+              <Text style={cm.empty}>No coupons right now — check back soon.</Text>
+            ) : (
+              offers.map(o => {
+                const isPct = /perc|%/i.test(o.discountType);
+                const on = !!activeCode && activeCode.toLowerCase() === o.code.toLowerCase();
+                return (
+                  <View key={o.id} style={cm.card}>
+                    <View style={{ flex: 1, gap: 7 }}>
+                      <View style={cm.codeChip}>
+                        <Text style={cm.codeChipText}>{o.code}</Text>
+                      </View>
+                      <Text style={cm.cardTitle}>{o.name || offerLabel(o)}</Text>
+                      {o.minOrderAmount ? <Text style={cm.cardMin}>Min Order ₹ {Number(o.minOrderAmount).toFixed(2)}</Text> : null}
+                      <Text style={cm.cardPct}>
+                        {isPct ? `Percentage : ${Number(o.discountValue).toFixed(2)}` : `Flat : ₹ ${Number(o.discountValue).toFixed(2)}`}
+                        {o.maxDiscount ? `  ·  up to ₹${Number(o.maxDiscount)}` : ''}
+                      </Text>
+                    </View>
+                    <Pressable style={[cm.applyBtn, on && cm.appliedBtn]} onPress={() => onApply(o.code)}>
+                      <Text style={cm.applyText}>{on ? 'APPLIED' : 'APPLY'}</Text>
+                    </Pressable>
+                  </View>
+                );
+              })
+            )}
+          </ScrollView>
+        </Pressable>
+      </Pressable>
+    </Modal>
+  );
+}
+
+const cm = StyleSheet.create({
+  backdrop: { flex: 1, backgroundColor: 'rgba(0,0,0,0.55)', justifyContent: 'center', padding: 16 },
+  sheet: { width: '100%', maxWidth: 520, alignSelf: 'center', backgroundColor: '#FFFFFF', borderRadius: 20, overflow: 'hidden' },
+  header: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', backgroundColor: '#234B55', paddingHorizontal: 18, paddingVertical: 16 },
+  headerTitle: { color: '#FFFFFF', fontSize: 18, fontWeight: '800' },
+  empty: { color: '#6B7280', fontSize: 15, textAlign: 'center', paddingVertical: 24 },
+  card: { flexDirection: 'row', alignItems: 'center', gap: 12, borderWidth: 1.5, borderStyle: 'dashed', borderColor: '#D5D5D5', borderRadius: 16, padding: 16, backgroundColor: '#FFFFFF' },
+  codeChip: { alignSelf: 'flex-start', backgroundColor: '#FDECD3', borderRadius: 16, paddingHorizontal: 14, paddingVertical: 6 },
+  codeChipText: { color: '#E8821E', fontWeight: '800', fontSize: 15 },
+  cardTitle: { color: '#1A1A1A', fontWeight: '800', fontSize: 17 },
+  cardMin: { color: '#6B7280', fontSize: 14 },
+  cardPct: { color: '#16A34A', fontWeight: '800', fontSize: 14 },
+  applyBtn: { backgroundColor: '#EC8B2F', borderRadius: 22, paddingHorizontal: 26, paddingVertical: 12 },
+  appliedBtn: { backgroundColor: '#16A34A' },
+  applyText: { color: '#FFFFFF', fontWeight: '800', fontSize: 15, letterSpacing: 0.5 },
+});
 
 /** Guests don't see prices, but they can see which coupons they'll get after logging in. */
 function GuestOffers() {

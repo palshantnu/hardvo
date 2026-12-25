@@ -59,9 +59,11 @@ function normalize(text: string): string {
 export async function captionProduct(imageBase64: string, mimeType: string, crop?: string | null): Promise<string> {
   const prompt =
     'You identify products for a hardware and building-materials store (tools, fittings, pipes, ' +
-    'electricals, paints, fasteners, sanitaryware, etc.). Look at the image and reply with ONLY a short ' +
-    'search query of 2 to 5 words naming the single main product shown — its common retail name, plus the ' +
-    'brand if it is clearly readable. No sentence, no punctuation, no explanation. ' +
+    'electricals, paints, fasteners, sanitaryware, etc.). Look at the image and reply with ONLY the ' +
+    'search term a shopper would type to find this KIND of product in the store — the generic product ' +
+    'type in 1 to 4 words (e.g. "one way switch", "ball valve", "wall putty", "pvc pipe", "cordless drill"). ' +
+    'Do NOT include the brand name, model number, colour or size — only the product type, so the search ' +
+    'returns all matching products. No sentence, no punctuation, no explanation. ' +
     'If no such product is visible, reply with exactly: NONE.' +
     (crop
       ? ` The user drew a box around the product they mean; it is the region x,y,width,height = ${crop} ` +

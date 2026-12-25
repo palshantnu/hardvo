@@ -1,7 +1,7 @@
 /** AI shopping assistant — chat + voice, with product cards and cart / checkout actions. */
 import React, { useEffect, useRef, useState } from 'react';
-import { ActivityIndicator, Image, Keyboard, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
-import { CircleBtn, Screen } from '../components';
+import { ActivityIndicator, Image, Keyboard, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
+import { CircleBtn, Screen, useBottomInset, useKeyboardHeight } from '../components';
 import { Icon } from '../icons';
 import { useNav } from '../nav';
 import { useStore } from '../store';
@@ -53,6 +53,9 @@ export function AssistantScreen() {
   const [listening, setListening] = useState(false);
   const [transcript, setTranscript] = useState('');
   const [speaker, setSpeaker] = useState(ttsAvailable);
+  // Keep the input bar above the keyboard (iOS) and clear of the Android nav bar.
+  const bottom = useBottomInset();
+  const kb = useKeyboardHeight();
 
   const conversationId = useRef<number | null>(null);
   const speakerRef = useRef(speaker);
@@ -96,6 +99,14 @@ export function AssistantScreen() {
     });
   };
   sendRef.current = send;
+
+  // When the keyboard opens, keep the latest message in view above the input bar.
+  useEffect(() => {
+    if (kb > 0) {
+      const t = setTimeout(() => scroller.current?.scrollToEnd({ animated: true }), 60);
+      return () => clearTimeout(t);
+    }
+  }, [kb]);
 
   // Voice input → send the whole spoken sentence (the assistant understands full phrases).
   useEffect(() => {
@@ -192,7 +203,18 @@ export function AssistantScreen() {
         </View>
       ) : null}
 
-      <View style={cs.inputBar}>
+      <View
+        style={[
+          cs.inputBar,
+          // Keyboard closed: clear the Android nav bar / iOS home indicator.
+          // Keyboard open — iOS: Screen doesn't handle it, so lift by the full keyboard height.
+          //   Android: Screen lifts by the reported keyboard height, but under edge-to-edge that height
+          //   omits the nav-bar inset, so add it back here or the bar stays half-behind the keyboard.
+          {
+            paddingBottom: kb > 0 ? 8 : bottom + 10,
+            marginBottom: kb > 0 ? (Platform.OS === 'ios' ? kb : bottom) : 0,
+          },
+        ]}>
         <TextInput
           value={input}
           onChangeText={setInput}

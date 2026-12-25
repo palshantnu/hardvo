@@ -7,7 +7,7 @@ import { Platform } from 'react-native';
  * - Real phone: set DEV_HOST to the Mac's Wi-Fi IP and start the backend with HOST=0.0.0.0.
  * Production builds must point at the deployed HTTPS backend.
  */
-const DEV_HOST: string | null = '192.168.29.234'; // Mac's Wi-Fi IP — update if it changes (ipconfig getifaddr en0); null = simulator/emulator
+const DEV_HOST: string | null = '192.168.29.221'; // Mac's Wi-Fi IP — update if it changes (ipconfig getifaddr en0); null = simulator/emulator
 const DEV_PORT = 4000;
 const PROD_URL = 'https://apiendpoint.hardvo.com'; // deployed backend (Plesk)
 
