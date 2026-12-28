@@ -22,6 +22,7 @@ import { CategoriesScreen, HomeScreen, ProductListScreen } from './src/screens/S
 import { ProductDetailScreen } from './src/screens/Catalog';
 import { SearchScreen } from './src/screens/Search';
 import { AssistantScreen, AssistantFab } from './src/screens/Assistant';
+import { CallOverlay } from './src/CallOverlay';
 import { Store3DScreen } from './src/screens/Store3D';
 import {
   AddressesScreen,
@@ -103,6 +104,7 @@ function App() {
         <StoreProvider>
           <NavProvider initial={initial} screens={SCREENS}>
             <AssistantFab />
+            <CallOverlay />
             <OnboardingGate />
             <SessionExpiredModal />
           </NavProvider>

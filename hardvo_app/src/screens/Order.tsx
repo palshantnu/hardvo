@@ -24,6 +24,7 @@ import { fetchHomeRaw, mapHome, offerLabel } from '../api/catalog';
 import { GeoAddress, LocationError, locateMe, mapImageUrl } from '../api/geo';
 import { C, rupee } from '../theme';
 import { Card, Chip, Empty, Field, LineThumbs, partnerLabel, pctOff, ProductRail, Radio, SectionHead, TabBar, useRequireLogin } from '../ui';
+import { callAvailable, callEngine } from '../call';
 
 const openWhatsApp = (text = 'Hi HARDVO, I need help with my order') =>
   Linking.openURL(`https://wa.me/${WHATSAPP}?text=${encodeURIComponent(text)}`).catch(() =>
@@ -1587,6 +1588,16 @@ export function TrackingScreen() {
   const times = ORDER_STAGES.map((_, i) => fmtTime(o.detail?.stageTimes[i]));
   const otp = o.detail?.deliveryOtp;
 
+  // In-app rider calling unlocks once the parcel is picked up (and until it's delivered/cancelled).
+  const pickedUp = !!o.detail?.pickedUp || onWay;
+  const canCall = callAvailable && pickedUp && !delivered && !cancelled;
+  useEffect(() => {
+    if (!canCall || o.id == null) return;
+    const oid = Number(o.id);
+    callEngine.arm(oid, 'HARDVO rider');
+    return () => callEngine.disarm(oid);
+  }, [canCall, o.id]);
+
   return (
     <Screen noTop>
       <View style={{ height: Math.min(330, width * 0.85), backgroundColor: C.map }}>
@@ -1663,16 +1674,18 @@ export function TrackingScreen() {
           </Card>
         )}
 
-        {onWay && (
+        {(onWay || pickedUp) && (
           <Card style={st.rider}>
             <View style={st.riderAvatar}>
               <Icon name="scooter" size={22} color={C.accent} />
             </View>
             <View style={{ flex: 1, marginLeft: 14 }}>
               <Text style={{ color: C.text, fontSize: 17, fontWeight: '700' }}>Your HARDVO rider</Text>
-              <Text style={{ color: C.muted, fontSize: 14 }}>Call HARDVO support to reach your rider</Text>
+              <Text style={{ color: C.muted, fontSize: 14 }}>
+                {canCall ? 'Call your rider free over the internet' : 'Call HARDVO support to reach your rider'}
+              </Text>
             </View>
-            <Pressable style={st.call} onPress={() => Linking.openURL(`tel:+${WHATSAPP}`)}>
+            <Pressable style={st.call} onPress={() => (canCall ? callEngine.startCall() : Linking.openURL(`tel:+${WHATSAPP}`))}>
               <Icon name="phone" size={22} color={C.dark} />
             </Pressable>
           </Card>

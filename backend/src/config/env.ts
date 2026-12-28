@@ -73,6 +73,12 @@ const schema = z.object({
   /** Rough Gemini token prices (USD per 1M tokens) for cost logging only; tune to your plan. */
   GEMINI_PRICE_IN_PER_MTOK: z.coerce.number().default(0.1),
   GEMINI_PRICE_OUT_PER_MTOK: z.coerce.number().default(0.4),
+
+  /** WebRTC voice calls (customer ↔ rider after pickup). STUN is free; add TURN for reliable mobile-data calls. */
+  STUN_URLS: z.string().default('stun:stun.l.google.com:19302'),
+  TURN_URL: z.preprocess(v => (v === '' ? undefined : v), z.string().optional()),
+  TURN_USERNAME: z.preprocess(v => (v === '' ? undefined : v), z.string().optional()),
+  TURN_CREDENTIAL: z.preprocess(v => (v === '' ? undefined : v), z.string().optional()),
   /** Search bias centre "lat,lng" + radius (m): Noida / Greater Noida. */
   MAPS_BIAS_CENTER: z.string().default('28.5355,77.3910'),
   MAPS_BIAS_RADIUS: z.coerce.number().default(30000),

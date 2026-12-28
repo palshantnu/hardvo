@@ -49,6 +49,8 @@ export type Order = {
     bill: { itemTotal: number; productDiscount: number; couponCode: string | null; couponDiscount: number; deliveryCharge: number; deliveryTip: number; gstIncluded: number; total: number };
     deliveryOtp: string | null;
     deliveryStatus: string;
+    /** True once the rider has picked up the parcel — unlocks in-app calling. */
+    pickedUp?: boolean;
     stageTimes: (string | null)[];
     history: { status: string; remarks: string | null; at: string }[];
     canCancel: boolean;
@@ -239,6 +241,7 @@ export function mapOrderDetail(d: any): Order {
       bill: b,
       deliveryOtp: d.delivery?.otp ?? null,
       deliveryStatus: d.delivery?.status ?? '',
+      pickedUp: !!d.delivery?.pickedUp,
       stageTimes: (d.tracking?.stages ?? []).map((s: any) => s.at),
       history: d.history ?? [],
       canCancel: !!d.canCancel,

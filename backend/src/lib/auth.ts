@@ -44,6 +44,16 @@ export function verifyRefresh(token: string): Principal {
   }
 }
 
+/** Verify a raw access token (for the Socket.IO handshake). Returns null if invalid/expired. */
+export function verifyToken(token: string): Principal | null {
+  try {
+    const { iat, exp, ...rest } = jwt.verify(token, env.JWT_SECRET) as any;
+    return rest as Principal;
+  } catch {
+    return null;
+  }
+}
+
 function readBearer(req: Request): Principal | undefined {
   const h = req.headers.authorization;
   if (!h?.startsWith('Bearer ')) return undefined;
@@ -82,6 +92,14 @@ export function requireDelivery(req: Request, _res: Response, next: NextFunction
   const p = readBearer(req);
   if (!p) throw unauthorized();
   if (p.kind !== 'delivery') throw forbidden('Delivery App login required');
+  req.user = p;
+  next();
+}
+
+/** Any valid session (customer, partner, or rider) — e.g. the shared call ICE config. */
+export function requireUser(req: Request, _res: Response, next: NextFunction) {
+  const p = readBearer(req);
+  if (!p) throw unauthorized();
   req.user = p;
   next();
 }

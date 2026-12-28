@@ -13,10 +13,10 @@ import { z } from 'zod';
 import { db, withTx, type Db } from '../db/pool';
 import { deliveryUser, issueTokens, requireDelivery, verifiedMobile, verifyRefresh } from '../lib/auth';
 import { findDeliveryEmployee } from '../lib/identity';
-import { badRequest, conflict, forbidden, HttpError, notFound } from '../lib/errors';
+import { badRequest, conflict, forbidden, notFound } from '../lib/errors';
 import { addHistory, deliveryState, historyFor } from '../lib/orders';
 import { orderWarehouses } from '../lib/stock';
-import { checkDeliveryOtp } from '../lib/otp';
+import { sendToMobile } from '../lib/push';
 import { parse } from '../lib/validate';
 import { env } from '../config/env';
 import { DELIVERY_EVENT, OFFLINE_ORDER_TYPE, ORDER_STATUS, PAYMENT_METHOD, PAYMENT_STATUS, READY_FOR_DELIVERY as READY } from '../config/constants';
@@ -180,17 +180,71 @@ deliveryRouter.get('/orders/:id/pickup', async (req, res) => {
 // ---------------------------------------------------------------------------
 const geo = z.object({ latitude: z.coerce.number().min(-90).max(90).optional(), longitude: z.coerce.number().min(-180).max(180).optional() });
 
-deliveryRouter.post('/orders/:id/picked-up', async (req, res) => {
+// Shared photo upload for pickup + delivery proof → /uploads/delivery.
+const proofDir = path.resolve(env.UPLOAD_DIR, 'delivery');
+fs.mkdirSync(proofDir, { recursive: true });
+const EXT: Record<string, string> = { 'image/jpeg': '.jpg', 'image/png': '.png', 'image/webp': '.webp' };
+const proofUpload = multer({
+  storage: multer.diskStorage({
+    destination: proofDir,
+    filename: (_req, file, cb) => cb(null, crypto.randomBytes(16).toString('hex') + (EXT[file.mimetype] ?? '.jpg')),
+  }),
+  limits: { fileSize: 8 * 1024 * 1024, files: 2 },
+  fileFilter: (_req, file, cb) => (EXT[file.mimetype] ? cb(null, true) : cb(badRequest('Only JPEG, PNG or WEBP images are allowed'))),
+});
+const relUpload = (f?: Express.Multer.File) => (f ? `/uploads/delivery/${f.filename}` : undefined);
+const removeFiles = (files: Express.Multer.File[]) => files.forEach(f => fs.promises.unlink(f.path).catch(() => {}));
+
+/** Tell the customer their order is on the move (fire-and-forget; never blocks the rider). */
+async function notifyPickedUp(orderId: number) {
+  try {
+    const row = await db.one<{ orderNumber: string; mobile: string | null }>(
+      `SELECT o.OrderNumber AS orderNumber,
+              CASE WHEN LOWER(o.OrderByType) = 'customer'
+                   THEN (SELECT TOP 1 c.Mobile FROM Customer c WHERE c.Id = o.CustomerId)
+                   ELSE (SELECT TOP 1 e.Phone  FROM Employees e WHERE e.Id = o.CustomerId) END AS mobile
+       FROM Orders o WHERE o.Id = @id`,
+      { id: orderId },
+    );
+    if (row?.mobile) {
+      await sendToMobile(row.mobile, {
+        title: 'Order picked up 📦',
+        body: `Your order ${row.orderNumber} has been picked up and will be on its way soon.`,
+        data: { type: 'order_pickup', orderId: String(orderId) },
+      });
+    }
+  } catch {
+    /* non-fatal */
+  }
+}
+
+// Pickup now requires a photo of the picked-up parcel; the customer is notified on success.
+deliveryRouter.post('/orders/:id/picked-up', proofUpload.single('photo'), async (req, res) => {
   const me = deliveryUser(req);
-  const { id } = parse(z.object({ id: z.coerce.number().int().positive() }), req.params);
-  const g = parse(geo, req.body ?? {});
-  await withTx(async tx => {
-    const { o, state } = await mine(tx, me.employeeId, id, true);
-    if (!READY_FOR_DELIVERY.includes(o.OrderStatus as any)) throw conflict(`Order is ${o.OrderStatus}`);
-    if (state.pickedUp) return;
-    await addHistory(tx, id, DELIVERY_EVENT.PICKED_UP, { by: me.employeeId, lat: g.latitude, lng: g.longitude });
-  });
-  res.json({ ok: true });
+  const file = req.file;
+  let stored = false;
+  try {
+    const { id } = parse(z.object({ id: z.coerce.number().int().positive() }), req.params);
+    const g = parse(geo, req.body ?? {});
+    if (!file) throw badRequest('Pickup photo is required');
+    await withTx(async tx => {
+      const { o, state } = await mine(tx, me.employeeId, id, true);
+      if (!READY_FOR_DELIVERY.includes(o.OrderStatus as any)) throw conflict(`Order is ${o.OrderStatus}`);
+      if (state.pickedUp) return;
+      await addHistory(tx, id, DELIVERY_EVENT.PICKED_UP, {
+        by: me.employeeId,
+        photo: relUpload(file),
+        lat: g.latitude,
+        lng: g.longitude,
+        at: new Date().toISOString(),
+      });
+      stored = true;
+    });
+    if (stored) void notifyPickedUp(id);
+    res.json({ ok: true });
+  } finally {
+    if (file && !stored) removeFiles([file]);
+  }
 });
 
 deliveryRouter.post('/orders/:id/out-for-delivery', async (req, res) => {
@@ -208,34 +262,8 @@ deliveryRouter.post('/orders/:id/out-for-delivery', async (req, res) => {
 });
 
 // ---------------------------------------------------------------------------
-// 7. Delivery confirmation: customer OTP + photo proof + signature + time + location
+// 7. Delivery confirmation: photo proof + time + location (no OTP)
 // ---------------------------------------------------------------------------
-const proofDir = path.resolve(env.UPLOAD_DIR, 'delivery');
-fs.mkdirSync(proofDir, { recursive: true });
-const EXT: Record<string, string> = { 'image/jpeg': '.jpg', 'image/png': '.png', 'image/webp': '.webp' };
-const proofUpload = multer({
-  storage: multer.diskStorage({
-    destination: proofDir,
-    filename: (_req, file, cb) => cb(null, crypto.randomBytes(16).toString('hex') + (EXT[file.mimetype] ?? '.jpg')),
-  }),
-  limits: { fileSize: 8 * 1024 * 1024, files: 2 },
-  fileFilter: (_req, file, cb) => (EXT[file.mimetype] ? cb(null, true) : cb(badRequest('Only JPEG, PNG or WEBP images are allowed'))),
-});
-
-/** In-memory OTP attempt limiter: 5 wrong attempts per order per 15 minutes. */
-const otpFails = new Map<number, { n: number; until: number }>();
-function checkOtpLimit(orderId: number) {
-  const f = otpFails.get(orderId);
-  if (f && f.until > Date.now() && f.n >= 5) throw new HttpError(429, 'TOO_MANY_ATTEMPTS', 'Too many wrong OTP attempts. Try again in 15 minutes.');
-}
-function recordOtpFail(orderId: number) {
-  const f = otpFails.get(orderId);
-  const fresh = !f || f.until < Date.now();
-  otpFails.set(orderId, { n: fresh ? 1 : f!.n + 1, until: fresh ? Date.now() + 15 * 60_000 : f!.until });
-}
-
-const removeFiles = (files: Express.Multer.File[]) => files.forEach(f => fs.promises.unlink(f.path).catch(() => {}));
-
 deliveryRouter.post(
   '/orders/:id/confirm',
   proofUpload.fields([{ name: 'photo', maxCount: 1 }, { name: 'signature', maxCount: 1 }]),
@@ -245,31 +273,23 @@ deliveryRouter.post(
     const all = Object.values(files).flat();
     try {
       const { id } = parse(z.object({ id: z.coerce.number().int().positive() }), req.params);
-      const b = parse(geo.extend({ otp: z.string().regex(/^\d{4}$/, 'Enter the 4-digit OTP') }), req.body);
+      const b = parse(geo, req.body ?? {});
       const photo = files.photo?.[0];
       if (!photo) throw badRequest('Delivery photo is required');
-      checkOtpLimit(id);
 
       await withTx(async tx => {
         const { o, state } = await mine(tx, me.employeeId, id, true);
         if (o.OrderStatus !== ORDER_STATUS.OUT_FOR_DELIVERY) throw conflict('Order must be Out for Delivery');
         if (state.confirmed) throw conflict('Delivery already confirmed');
-        if (!checkDeliveryOtp(o.OrderNumber, b.otp)) {
-          recordOtpFail(id);
-          throw badRequest('Incorrect OTP');
-        }
-        const rel = (f?: Express.Multer.File) => (f ? `/uploads/delivery/${f.filename}` : undefined);
         await addHistory(tx, id, DELIVERY_EVENT.CONFIRMED, {
           by: me.employeeId,
-          otp: true,
-          photo: rel(photo),
-          sign: rel(files.signature?.[0]),
+          photo: relUpload(photo),
+          sign: relUpload(files.signature?.[0]),
           lat: b.latitude,
           lng: b.longitude,
           at: new Date().toISOString(),
         });
       });
-      otpFails.delete(id);
       res.json({ ok: true });
     } catch (err) {
       removeFiles(all);
@@ -287,7 +307,7 @@ deliveryRouter.post('/orders/:id/complete', async (req, res) => {
   await withTx(async tx => {
     const { o, state } = await mine(tx, me.employeeId, id, true);
     if (o.OrderStatus === ORDER_STATUS.DELIVERED) return;
-    if (!state.confirmed) throw conflict('Confirm delivery with OTP and photo first');
+    if (!state.confirmed) throw conflict('Confirm delivery with a photo first');
     await tx.exec(
       `UPDATE Orders SET OrderStatus = @delivered,
               PaymentStatus = CASE WHEN PaymentMethod = @cod THEN @paid ELSE PaymentStatus END,

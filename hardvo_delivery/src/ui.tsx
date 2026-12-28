@@ -10,6 +10,7 @@ import { C } from './theme';
 export type Route =
   | { name: 'Orders' }
   | { name: 'OrderDetail'; id: number }
+  | { name: 'Pickup'; id: number; orderNumber: string }
   | { name: 'Confirm'; id: number; orderNumber: string; amountToCollect: number };
 
 type Nav = { route: Route; push: (r: Route) => void; back: () => void; reset: (r: Route) => void; canGoBack: boolean };

@@ -13,6 +13,7 @@ import {
 } from './api/catalog';
 import { addressBody, mapAddress, mapOrderDetail, mapOrderSummary, mapRequestDetail, toBill, type Bill, type Line, type Order } from './api/shop';
 import { notify } from './notify';
+import { initPush, clearPush } from './push';
 import { cached, cacheActions, saveResponse, store as reduxStore } from './redux/store';
 import { Address, COUPON, DELIVERY_FEE, FREE_DELIVERY_AT, GST_RATE, NO_ADDRESS, PartnerType, Product, Role } from './data';
 
@@ -526,6 +527,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
       setPhone(s.mobile);
       setLoggedIn(true);
       setSessionExpired(false);
+      void initPush(); // register this device for FCM order notifications
       clearProductCache(); // prices change for partners
       // Saved account data shows immediately; the requests below refresh it.
       if (cached<string>('me:owner') !== s.mobile) {
@@ -704,6 +706,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
   };
 
   const logout = () => {
+    void clearPush(); // best-effort: drop this device's FCM token
     api('/auth/logout', { method: 'POST' }).catch(() => undefined);
     saveSession(null);
     resetToGuest();

@@ -15,7 +15,6 @@ const KEY = 'hardvo.delivery.session.v1';
 let session: Session | null = null;
 let onExpired: (() => void) | null = null;
 
-const DEMO_OTP = '1234';
 type DemoOrder = { card: OrderCard; detail: OrderDetail };
 const demoOrders: Record<number, DemoOrder> = {
   4101: {
@@ -89,6 +88,9 @@ const demoOrder = (id: number) => {
 export const onSessionExpired = (fn: () => void) => {
   onExpired = fn;
 };
+
+/** The current rider's bearer token (for the calling socket), or null when logged out. */
+export const getAccessToken = () => session?.accessToken ?? null;
 
 export async function loadSession(): Promise<Session | null> {
   try {
@@ -270,16 +272,24 @@ export const acceptOrder = (id: number) => {
   }
   return call(`/orders/${id}/accept`, { method: 'POST', body: {} });
 };
-export const markPickedUp = (id: number, geo?: Geo) => {
+/** Pickup now needs a photo of the picked-up parcel (multipart). */
+export const markPickedUp = (id: number, photo: Photo, geo?: Geo) => {
   if (DEMO_MODE) {
     const order = demoOrder(id);
     if (!order.detail.assignedToMe || order.detail.steps.pickedUp) return Promise.reject(demoError('Accept this order before marking it picked up.'));
+    if (!photo?.uri) return Promise.reject(demoError('Add a pickup photo to continue.'));
     order.detail.steps.pickedUp = true;
     order.detail.status = order.card.status = 'Picked Up';
     order.detail.deliveryStatus = 'Picked up from warehouse';
     return Promise.resolve({ ok: true });
   }
-  return call(`/orders/${id}/picked-up`, { method: 'POST', body: geo ?? {} });
+  const form = new FormData();
+  form.append('photo', photo as any);
+  if (geo?.latitude != null && geo?.longitude != null) {
+    form.append('latitude', String(geo.latitude));
+    form.append('longitude', String(geo.longitude));
+  }
+  return call(`/orders/${id}/picked-up`, { method: 'POST', form });
 };
 export const markOutForDelivery = (id: number) => {
   if (DEMO_MODE) {
@@ -295,7 +305,7 @@ export const markOutForDelivery = (id: number) => {
 export const completeOrder = (id: number) => {
   if (DEMO_MODE) {
     const order = demoOrder(id);
-    if (!order.detail.steps.confirmed) return Promise.reject(demoError('Confirm the customer OTP and photo before completing delivery.'));
+    if (!order.detail.steps.confirmed) return Promise.reject(demoError('Confirm the delivery photo before completing delivery.'));
     order.detail.steps.delivered = true;
     order.detail.status = order.card.status = 'Delivered';
     order.detail.deliveryStatus = 'Delivered';
@@ -308,20 +318,18 @@ export const completeOrder = (id: number) => {
 
 export type Geo = { latitude?: number; longitude?: number };
 
-/** OTP + photo proof (multipart). */
-export function confirmDelivery(id: number, otp: string, photo: Photo, geo?: Geo) {
+/** Photo proof only (multipart) — delivery no longer uses an OTP. */
+export function confirmDelivery(id: number, photo: Photo, geo?: Geo) {
   if (DEMO_MODE) {
     const order = demoOrder(id);
     if (!order.detail.steps.outForDelivery) return Promise.reject(demoError('Start delivery before confirming it.'));
-    if (otp !== DEMO_OTP) return Promise.reject(demoError('For this demo, use delivery OTP 1234.'));
     if (!photo?.uri) return Promise.reject(demoError('Add a delivery photo to continue.'));
     order.detail.steps.confirmed = true;
     order.detail.status = order.card.status = 'Delivery Confirmed';
-    order.detail.deliveryStatus = 'OTP and photo confirmed';
+    order.detail.deliveryStatus = 'Photo confirmed';
     return Promise.resolve({ ok: true });
   }
   const form = new FormData();
-  form.append('otp', otp);
   form.append('photo', photo as any);
   if (geo?.latitude != null && geo?.longitude != null) {
     form.append('latitude', String(geo.latitude));

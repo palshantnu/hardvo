@@ -2,6 +2,7 @@ import { env, devBypass, firebaseEnabled, razorpayEnabled } from './config/env';
 import { createApp } from './app';
 import { getPool } from './db/pool';
 import { expireUnpaidOrders } from './modules/orders';
+import { attachSignaling } from './lib/signaling';
 
 const isPipe = !/^\d+$/.test(env.PORT);
 
@@ -20,6 +21,10 @@ async function main() {
     if (!razorpayEnabled) console.warn('[payment] Razorpay not configured — only Cash on Delivery is offered');
   };
   const server = isPipe ? app.listen(env.PORT, onListen) : app.listen(Number(env.PORT), env.HOST, onListen);
+
+  // WebRTC call signaling (customer ↔ rider) shares this HTTP server via Socket.IO.
+  attachSignaling(server);
+  console.log(`[calls] signaling ready${env.TURN_URL ? ' (TURN configured)' : ' (STUN only — add TURN for reliable mobile-data calls)'}`);
 
   // Unpaid online orders: reconcile with Razorpay, otherwise cancel and release stock.
   const timer = setInterval(() => {

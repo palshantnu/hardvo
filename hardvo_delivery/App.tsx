@@ -10,8 +10,10 @@ import { loadSession, onSessionExpired, saveSession, Session } from './src/api';
 import { LoginScreen } from './src/screens/Auth';
 import { OrdersScreen } from './src/screens/Orders';
 import { OrderDetailScreen } from './src/screens/OrderDetail';
+import { PickupScreen } from './src/screens/Pickup';
 import { ConfirmScreen } from './src/screens/Confirm';
 import { Loading, NavStack, Screen } from './src/ui';
+import { CallOverlay } from './src/CallOverlay';
 
 function App() {
   const [session, setSession] = useState<Session | null | undefined>(undefined);
@@ -35,19 +37,24 @@ function App() {
       ) : !session ? (
         <LoginScreen onLoggedIn={setSession} />
       ) : (
-        <NavStack
-          initial={{ name: 'Orders' }}
-          render={r => {
-            switch (r.name) {
-              case 'Orders':
-                return <OrdersScreen rider={session.rider} onLogout={logout} />;
-              case 'OrderDetail':
-                return <OrderDetailScreen key={r.id} id={r.id} />;
-              case 'Confirm':
-                return <ConfirmScreen id={r.id} orderNumber={r.orderNumber} amountToCollect={r.amountToCollect} />;
-            }
-          }}
-        />
+        <>
+          <NavStack
+            initial={{ name: 'Orders' }}
+            render={r => {
+              switch (r.name) {
+                case 'Orders':
+                  return <OrdersScreen rider={session.rider} onLogout={logout} />;
+                case 'OrderDetail':
+                  return <OrderDetailScreen key={r.id} id={r.id} />;
+                case 'Pickup':
+                  return <PickupScreen id={r.id} orderNumber={r.orderNumber} />;
+                case 'Confirm':
+                  return <ConfirmScreen id={r.id} orderNumber={r.orderNumber} amountToCollect={r.amountToCollect} />;
+              }
+            }}
+          />
+          <CallOverlay />
+        </>
       )}
     </SafeAreaProvider>
   );

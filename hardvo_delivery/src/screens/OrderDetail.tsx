@@ -5,16 +5,17 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { Alert, Image, Linking, Platform, Pressable, RefreshControl, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { acceptOrder, completeOrder, errorMessage, getOrder, markOutForDelivery, markPickedUp, OrderDetail } from '../api';
+import { acceptOrder, completeOrder, errorMessage, getOrder, markOutForDelivery, OrderDetail } from '../api';
 import { C, rupee } from '../theme';
 import { Badge, Button, Card, ErrorView, Header, Loading, Row, Screen, T, useNav } from '../ui';
 import { statusTone } from './Orders';
+import { callAvailable, callEngine } from '../call';
 
 const STEPS = [
   { key: 'accepted', label: 'Accepted' },
   { key: 'pickedUp', label: 'Picked up from warehouse' },
   { key: 'outForDelivery', label: 'Out for delivery' },
-  { key: 'confirmed', label: 'Customer OTP + photo' },
+  { key: 'confirmed', label: 'Delivery photo' },
   { key: 'delivered', label: 'Delivered' },
 ] as const;
 
@@ -24,8 +25,6 @@ export const openMaps = (lat: number | null, lng: number | null, address?: strin
   const url = Platform.OS === 'ios' ? `http://maps.apple.com/?daddr=${q}` : `https://www.google.com/maps/dir/?api=1&destination=${q}`;
   Linking.openURL(url).catch(() => Alert.alert('Could not open maps'));
 };
-
-const call = (phone?: string | null) => phone && Linking.openURL(`tel:${phone.replace(/[^\d+]/g, '')}`).catch(() => {});
 
 export function OrderDetailScreen({ id }: { id: number }) {
   const nav = useNav();
@@ -47,6 +46,16 @@ export function OrderDetailScreen({ id }: { id: number }) {
   useEffect(() => {
     load();
   }, [load]);
+
+  // Internet calling: join the order room once the parcel is picked up so the rider can call the
+  // customer (and receive a call back). The backend enforces the real pickup/participant gate.
+  useEffect(() => {
+    if (!o) return;
+    const canArm = callAvailable && o.assignedToMe && o.steps.pickedUp && !o.steps.delivered && o.status !== 'Cancelled';
+    if (!canArm) return;
+    callEngine.arm(o.id, o.address?.customerName ?? 'Customer');
+    return () => callEngine.disarm(o.id);
+  }, [o]);
 
   const run = async (fn: () => Promise<unknown>, done?: string) => {
     setBusy(true);
@@ -80,14 +89,15 @@ export function OrderDetailScreen({ id }: { id: number }) {
   const s = o.steps;
   const a = o.address;
   const cod = o.payment.amountToCollect;
+  const canCall = callAvailable && o.assignedToMe && s.pickedUp && !s.delivered && o.status !== 'Cancelled';
 
   let action: React.ReactNode = null;
   if (o.status === 'Cancelled') action = <Text style={[T.body, { color: C.red, textAlign: 'center' }]}>This order was cancelled. Return items to the warehouse.</Text>;
   else if (!o.assignedToMe) action = <Button title="Accept order" loading={busy} onPress={() => run(() => acceptOrder(o.id))} />;
-  else if (!s.pickedUp) action = <Button title="Mark picked up" loading={busy} onPress={() => run(() => markPickedUp(o.id))} />;
+  else if (!s.pickedUp) action = <Button title="Mark picked up (photo)" onPress={() => nav.push({ name: 'Pickup', id: o.id, orderNumber: o.orderNumber })} />;
   else if (!s.outForDelivery && !s.delivered) action = <Button title="Start delivery" loading={busy} onPress={() => run(() => markOutForDelivery(o.id))} />;
   else if (!s.confirmed && !s.delivered)
-    action = <Button title="Confirm delivery (OTP + photo)" onPress={() => nav.push({ name: 'Confirm', id: o.id, orderNumber: o.orderNumber, amountToCollect: cod })} />;
+    action = <Button title="Confirm delivery (photo)" onPress={() => nav.push({ name: 'Confirm', id: o.id, orderNumber: o.orderNumber, amountToCollect: cod })} />;
   else if (!s.delivered)
     action = (
       <Button
@@ -147,7 +157,6 @@ export function OrderDetailScreen({ id }: { id: number }) {
               {w.contactPerson ? <Text style={T.muted}>Contact: {w.contactPerson}</Text> : null}
               <View style={styles.actions}>
                 <Pill label="Directions" onPress={() => openMaps(null, null, [w.name, w.address, w.city].filter(Boolean).join(', '))} />
-                {w.phone ? <Pill label="Call" onPress={() => call(w.phone)} /> : null}
               </View>
             </View>
           ))}
@@ -164,7 +173,7 @@ export function OrderDetailScreen({ id }: { id: number }) {
               {!o.assignedToMe ? <Text style={[T.muted, { marginTop: 6 }]}>Customer name and phone are shown after you accept.</Text> : null}
               <View style={styles.actions}>
                 <Pill label="Navigate" onPress={() => openMaps(a.latitude, a.longitude, a.fullAddress)} />
-                {a.customerPhone ? <Pill label="Call customer" onPress={() => call(a.customerPhone)} /> : null}
+                {canCall ? <Pill label="📞 Call customer (free)" onPress={() => callEngine.startCall()} /> : null}
               </View>
             </>
           ) : (

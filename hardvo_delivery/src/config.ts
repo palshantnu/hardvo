@@ -1,7 +1,7 @@
 import { Platform } from 'react-native';
 
 /** Client delivery build is in offline demo mode until the backend rollout is resumed. */
-export const DEMO_MODE = true;
+export const DEMO_MODE = false;
 
 /**
  * Backend base URL (same backend as the customer app: HARDVO/backend).

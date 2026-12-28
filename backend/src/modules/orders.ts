@@ -20,7 +20,6 @@ import { reserveStock, releaseStock } from '../lib/stock';
 import { addHistory, deliveryState, historyFor, orderOwner, OWNED_BY, publicHistory, tracking } from '../lib/orders';
 import { checkoutPayload, createRazorpayOrder, fetchOrderPayments, fetchPayment, toPaise, verifyCheckoutSignature, type RzpPayment } from '../lib/razorpay';
 import { phone10Sql } from '../lib/identity';
-import { deliveryOtp } from '../lib/otp';
 import { cartLines, trackCart } from './cart';
 import { addressOut, ADDRESS_COLS } from './account';
 import { parse, pageQuery, round2 } from '../lib/validate';
@@ -504,10 +503,10 @@ ordersRouter.get('/orders/:id', async (req, res) => {
     payment: { method: o.PaymentMethod, status: o.PaymentStatus, amountDue: o.PaymentStatus === PAYMENT_STATUS.PAID ? 0 : Number(o.RemainAmount ?? o.TotalAmount ?? 0) },
     delivery: {
       status: delivery.status,
-      // Customer shares this with the rider at handover (DeliveryApp module 7).
-      otp: o.OrderType === ORDER_TYPE && (o.OrderStatus === ORDER_STATUS.OUT_FOR_DELIVERY || delivery.pickedUp) && o.OrderStatus !== ORDER_STATUS.DELIVERED
-        ? deliveryOtp(o.OrderNumber)
-        : null,
+      // Delivery no longer uses an OTP — the rider confirms handover with a photo only.
+      otp: null,
+      // In-app rider↔customer calling unlocks once the parcel is picked up.
+      pickedUp: delivery.pickedUp,
     },
     items: items.map(i => ({ ...i, price: Number(i.price), total: Number(i.total) })),
     bill: {
