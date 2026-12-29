@@ -465,6 +465,8 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
   }, []);
 
   const applyProfile = (s: SessionUser, p: any, partner: any) => {
+    // An older app build could save a null profile on the phone; treat it as empty instead of crashing at start-up.
+    p = p ?? {};
     setUser(u => ({
       ...u,
       name: p.fullName || partner?.name || u.name,
@@ -612,7 +614,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
     let live = true;
     (async () => {
       try {
-        const p = await currentPosition();
+        const p = await currentPosition({ background: true });
         const last = pinnedRef.current;
         // Same place as last time → reuse the stored address instead of paying for another lookup.
         const g = last && distanceM(last, p) < 150 ? last : await reverseGeocode(p.latitude, p.longitude);

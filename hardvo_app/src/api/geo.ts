@@ -1,7 +1,7 @@
 /**
  * Location helpers: GPS on the phone + Google Maps via the backend (/geo — the API key stays on the server).
  */
-import { PermissionsAndroid, Platform } from 'react-native';
+import { NativeModules, PermissionsAndroid, Platform } from 'react-native';
 import Geolocation from '@react-native-community/geolocation';
 import { api } from './client';
 import { API_BASE } from './config';
@@ -69,9 +69,41 @@ async function ensurePermission(): Promise<boolean> {
   throw new LocationError('Location permission denied. You can type your address instead.');
 }
 
-/** Current GPS position (high accuracy first, then a quicker network fix). */
-export async function currentPosition(): Promise<{ latitude: number; longitude: number }> {
+/** Native module (android/app/.../LocationEnablerModule.kt): Google's in-app "Turn on location" dialog. */
+const Enabler:
+  | {
+      promptEnable(): Promise<'enabled' | 'denied' | 'unavailable'>;
+      /** Fused provider fix (Kotlin); rejects with code "permission" / "unavailable". */
+      getPosition?(highAccuracy: boolean, timeoutMs: number): Promise<{ latitude: number; longitude: number }>;
+    }
+  | undefined = NativeModules.LocationEnabler;
+
+/** The user said "No thanks" this session: don't pop the dialog again on its own, only when they tap "use my location". */
+let declined = false;
+
+/**
+ * GPS is off → show the system "Turn on location" popup (like Blinkit / Zepto) instead of failing.
+ * `ask`: false on silent background checks after the user already declined once.
+ */
+async function ensureLocationOn(ask: boolean) {
+  if (Platform.OS !== 'android' || !Enabler) return;
+  if (!ask && declined) throw new LocationError('Location is off.');
+  const r = await Enabler.promptEnable().catch(() => 'unavailable' as const);
+  if (r === 'denied') {
+    declined = true;
+    throw new LocationError('Location is off. Turn it on to use your current location, or type your address.');
+  }
+  if (r === 'enabled') declined = false;
+  // 'unavailable' (no Play Services): try anyway; the normal error below explains what to do.
+}
+
+/**
+ * Current GPS position (high accuracy first, then a quicker network fix).
+ * `opts.background`: the automatic check when the app opens — asks to turn GPS on only until the user says no.
+ */
+export async function currentPosition(opts: { background?: boolean } = {}): Promise<{ latitude: number; longitude: number }> {
   const precise = await ensurePermission();
+  await ensureLocationOn(!opts.background);
   const get = (highAccuracy: boolean) =>
     new Promise<{ latitude: number; longitude: number }>((resolve, reject) => {
       const ms = highAccuracy ? 12000 : 10000;
@@ -89,6 +121,22 @@ export async function currentPosition(): Promise<{ latitude: number; longitude: 
         { enableHighAccuracy: highAccuracy, timeout: ms, maximumAge: 60000 },
       );
     });
+  // Android: Google's fused provider directly (handles "GPS just turned on" and has a real timeout).
+  // The geolocation library below is the fallback (iOS, or an app build without the native module).
+  if (Platform.OS === 'android' && Enabler?.getPosition) {
+    const native = (high: boolean, ms: number) =>
+      Enabler.getPosition!(high, ms).then(r => ({ latitude: r.latitude, longitude: r.longitude }));
+    try {
+      return await native(precise, 15000);
+    } catch (e: any) {
+      if (e?.code === 'permission') throw new LocationError('Location permission denied. Turn it on in Settings, or type your address.');
+      try {
+        return await native(false, 10000);
+      } catch {
+        throw new LocationError('Could not find your location. Move near a window or check that Location is on, or type your address.');
+      }
+    }
+  }
   try {
     return await get(precise);
   } catch (e: any) {

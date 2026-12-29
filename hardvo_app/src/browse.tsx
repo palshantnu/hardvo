@@ -21,6 +21,7 @@ import { Icon } from './icons';
 import { useStore } from './store';
 import { C } from './theme';
 import { Chip, Empty, ProductCard, Sheet, pctOff } from './ui';
+import { PriceRangeInput, priceLabel } from './priceRange';
 
 export const SORTS = [
   { id: 'relevance', name: 'Relevance', api: 'relevance' },
@@ -32,16 +33,11 @@ export const SORTS = [
 ] as const;
 type SortId = (typeof SORTS)[number]['id'];
 
-const PRICE_BANDS = [
-  { id: 'u100', name: 'Under ₹100', min: 0, max: 100 },
-  { id: '100-500', name: '₹100 – ₹500', min: 100, max: 500 },
-  { id: '500-2000', name: '₹500 – ₹2,000', min: 500, max: 2000 },
-  { id: 'o2000', name: 'Above ₹2,000', min: 2000, max: Infinity },
-];
-
-/** cats / brands hold category and brand ids (strings). One category at a time (server filter). */
-export type Filters = { cats: string[]; brands: string[]; band: string | null; inStock: boolean };
-export const NO_FILTERS: Filters = { cats: [], brands: [], band: null, inStock: false };
+/** cats / brands hold category and brand ids (strings). One category at a time (server filter). min / max: price range in ₹, null = no limit. */
+export type Filters = { cats: string[]; brands: string[]; min: number | null; max: number | null; inStock: boolean };
+export const NO_FILTERS: Filters = { cats: [], brands: [], min: null, max: null, inStock: false };
+const hasPrice = (f: Filters) => f.min != null || f.max != null;
+const priceBounds = (f: Filters) => (f.min != null && f.max != null && f.min > f.max ? { min: f.max, max: f.min } : { min: f.min, max: f.max });
 
 export function useBrowse(initialCat?: string, initialBrand?: string, initialSort?: SortId) {
   const { priceOf, isPartner } = useStore();
@@ -53,25 +49,25 @@ export function useBrowse(initialCat?: string, initialBrand?: string, initialSor
   });
   /** Server query for the current sort + filters. */
   const query = (): ListQuery => {
-    const band = PRICE_BANDS.find(x => x.id === filters.band);
     return {
       categoryId: filters.cats[0],
       brandIds: filters.brands,
-      minPrice: band?.min || undefined,
-      maxPrice: band && Number.isFinite(band.max) ? band.max : undefined,
+      // Typed boxes can be the wrong way round (min 500, max 100): swap them.
+      minPrice: priceBounds(filters).min ?? undefined,
+      maxPrice: priceBounds(filters).max ?? undefined,
       inStock: filters.inStock || undefined,
       sort: SORTS.find(x => x.id === sort)!.api,
     };
   };
   /** Client-side version, for small local lists (wishlist). */
   const apply = (items: Product[]) => {
-    const band = PRICE_BANDS.find(x => x.id === filters.band);
     const r = items.filter(
       p =>
         (!filters.cats.length || filters.cats.includes(p.category)) &&
         (!filters.brands.length || (p.brandId && filters.brands.includes(p.brandId))) &&
         (!filters.inStock || p.stock > 0) &&
-        (!band || (priceOf(p) >= band.min && priceOf(p) < band.max)),
+        (priceBounds(filters).min == null || priceOf(p) >= priceBounds(filters).min!) &&
+        (priceBounds(filters).max == null || priceOf(p) <= priceBounds(filters).max!),
     );
     const off = (p: Product) => pctOff(priceOf(p), isPartner ? p.customerPrice : p.mrp);
     const by: Partial<Record<SortId, (a: Product, b: Product) => number>> = {
@@ -83,7 +79,7 @@ export function useBrowse(initialCat?: string, initialBrand?: string, initialSor
     const f = by[sort];
     return f ? [...r].sort(f) : r;
   };
-  const count = filters.cats.length + filters.brands.length + (filters.band ? 1 : 0) + (filters.inStock ? 1 : 0);
+  const count = filters.cats.length + filters.brands.length + (hasPrice(filters) ? 1 : 0) + (filters.inStock ? 1 : 0);
   return { sort, setSort, filters, setFilters, apply, query, count };
 }
 
@@ -188,6 +184,12 @@ export function FilterSortBar({ b, hideCats }: { b: B; hideCats?: boolean }) {
           <Icon name="sliders" size={15} color={b.count ? C.accent : C.muted} />
           <Text style={[st.btnText, b.count > 0 && { color: C.accent }]}>Filters{b.count ? ` · ${b.count}` : ''}</Text>
         </Pressable>
+        {showPrices && hasPrice(b.filters) ? (
+          <Pressable style={[st.btn, st.btnOn]} onPress={() => b.setFilters(f => ({ ...f, min: null, max: null }))}>
+            <Text style={[st.btnText, { color: C.accent }]}>{priceLabel(priceBounds(b.filters))}</Text>
+            <Icon name="x" size={14} color={C.accent} />
+          </Pressable>
+        ) : null}
         <Pressable
           style={[st.btn, b.filters.inStock && st.btnOn]}
           onPress={() => b.setFilters(f => ({ ...f, inStock: !f.inStock }))}>
@@ -291,17 +293,8 @@ function FilterSheet({ b, visible, onClose, hideCats }: { b: B; visible: boolean
       </View>
       {showPrices ? (
         <>
-          <Text style={st.group}>PRICE</Text>
-          <View style={st.wrap}>
-            {PRICE_BANDS.map(pb => (
-              <Chip
-                key={pb.id}
-                label={pb.name}
-                on={draft.band === pb.id}
-                onPress={() => setDraft(d => ({ ...d, band: d.band === pb.id ? null : pb.id }))}
-              />
-            ))}
-          </View>
+          <Text style={st.group}>PRICE RANGE</Text>
+          <PriceRangeInput value={{ min: draft.min, max: draft.max }} onChange={r => setDraft(d => ({ ...d, ...r }))} />
         </>
       ) : null}
       <Text style={st.group}>AVAILABILITY</Text>

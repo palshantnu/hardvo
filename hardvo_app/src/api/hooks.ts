@@ -43,7 +43,15 @@ export function useCachedApi<R, T>(key: string | null, fetchRaw: () => Promise<R
   const fns = useRef({ fetchRaw, map });
   fns.current = { fetchRaw, map };
 
-  const data = useMemo(() => (raw === undefined ? undefined : fns.current.map(raw)), [raw]);
+  // A saved response the mapper can't read (null body, old shape) counts as "nothing saved" instead of crashing the screen.
+  const data = useMemo(() => {
+    if (raw == null) return undefined;
+    try {
+      return fns.current.map(raw);
+    } catch {
+      return undefined;
+    }
+  }, [raw]);
 
   useEffect(() => {
     if (!key) return;
@@ -54,7 +62,8 @@ export function useCachedApi<R, T>(key: string | null, fetchRaw: () => Promise<R
       .fetchRaw()
       .then(
         r => {
-          saveResponse(key, r);
+          // Empty body (204 / unparsable JSON): keep what is saved rather than overwrite it with null.
+          if (r != null) saveResponse(key, r);
         },
         e => alive && setError(errorMessage(e)),
       )

@@ -797,17 +797,6 @@ export function LocationScreen() {
         ))}
         {q.trim().length >= 3 && !searching && !hits.length && !places.length ? <Text style={{ color: C.muted, marginTop: 12 }}>No places match "{q}".</Text> : null}
 
-        {!q && (
-          <Pressable
-            style={[st.gps, { marginTop: 10 }]}
-            onPress={() => (loggedIn ? nav.push('Addresses') : nav.push('Login', { returnTo: nav.stack, reason: 'Log in to save your delivery address' }))}>
-            <Icon name="plus" size={20} color={C.accent} />
-            <View style={{ flex: 1 }}>
-              <Text style={{ color: C.accent, fontWeight: '800', fontSize: 15 }}>Enter address manually</Text>
-              <Text style={{ color: C.muted, fontSize: 12, marginTop: 2 }}>House, society and pincode</Text>
-            </View>
-          </Pressable>
-        )}
         {loggedIn && !q && addresses.length > 0 && <SectionLabel style={{ marginTop: 22, marginBottom: 8 }}>SAVED ADDRESSES</SectionLabel>}
         {(loggedIn && !q ? addresses : []).map(a => (
           <Pressable

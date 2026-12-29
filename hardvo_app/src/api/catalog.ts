@@ -385,6 +385,7 @@ export type Home = { banners: Banner[]; sections: HomeSection[]; brands: HomeBra
 
 export const fetchHomeRaw = () => api<any>('/home');
 export function mapHome(h: any): Home {
+  h = h ?? {};
   const r: Home = {
     banners: h.banners ?? [],
     sections: (h.sections ?? []).map((s: any) => ({ ...s, items: (s.items ?? []).map(fromCard) })),
@@ -410,8 +411,8 @@ export async function fetchRecentRaw() {
   const deviceId = await getDeviceId();
   return api<{ items: any[] }>('/recently-viewed', { query: { deviceId } });
 }
-export function mapRecent(r: { items: any[] }): Product[] {
-  const items = r.items.map(fromCard);
+export function mapRecent(r: { items: any[] } | null | undefined): Product[] {
+  const items = (Array.isArray(r?.items) ? r!.items : []).map(fromCard);
   emit();
   return items;
 }

@@ -107,6 +107,11 @@ export async function api<T = any>(path: string, o: Opts = {}): Promise<T> {
     const e = json?.error;
     throw new ApiError(res.status, e?.code ?? 'ERROR', e?.message ?? `Request failed (${res.status})`, e?.details);
   }
+  // A GET must return data. An empty / unreadable body (cut-off response, proxy page) is a failed request,
+  // not "null data" — otherwise screens crash reading fields of null and the null gets cached on the phone.
+  if (json == null && (o.method ?? 'GET') === 'GET' && res.status !== 204) {
+    throw new ApiError(res.status, 'BAD_RESPONSE', 'Could not load data. Please try again.');
+  }
   return json as T;
 }
 

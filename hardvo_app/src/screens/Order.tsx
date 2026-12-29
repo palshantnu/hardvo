@@ -113,9 +113,14 @@ function CouponBox({ itemTotal, discount }: { itemTotal: number; discount: numbe
   const unknown = !!couponCode && !couponOffer && !loggedIn;
 
   return (
-    <Card style={{ padding: 18, marginTop: 6 }}>
-      <Text style={{ color: C.text, fontSize: 20, fontWeight: '800' }}>Coupon</Text>
-      <Text style={{ color: C.muted, fontSize: 14, marginTop: 4 }}>Enter your coupon code if you have one.</Text>
+    <Card style={{ padding: 18 }}>
+      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
+        <Icon name="gift" size={20} color={C.accent} />
+        <Text style={{ color: C.text, fontSize: 18, fontWeight: '800', flex: 1 }}>Coupons & offers</Text>
+        <Pressable hitSlop={10} onPress={() => setShowCoupons(true)}>
+          <Text style={{ color: C.accent, fontWeight: '800', fontSize: 14 }}>View all ›</Text>
+        </Pressable>
+      </View>
       <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10, marginTop: 14 }}>
         <TextInput
           value={text}
@@ -166,10 +171,6 @@ function CouponBox({ itemTotal, discount }: { itemTotal: number; discount: numbe
 
       {/* One-tap coupons, like Zepto / Blinkit: no need to open Offers and copy a code. */}
       <OfferChips onPick={code => applyCoupon(code)} active={couponCode} />
-
-      <Pressable style={st.offersBtn} onPress={() => setShowCoupons(true)}>
-        <Text style={{ color: '#FFFFFF', fontWeight: '800', fontSize: 15 }}>🎁 Available coupons</Text>
-      </Pressable>
 
       <AvailableCouponsModal
         visible={showCoupons}
@@ -286,18 +287,36 @@ const cm = StyleSheet.create({
 
 /** Guests don't see prices, but they can see which coupons they'll get after logging in. */
 function GuestOffers() {
-  const { offers } = useStore();
-  const requireLogin = useRequireLogin();
+  const nav = useNav();
+  const { offers, couponCode, applyCoupon } = useStore();
+  // Back to this same cart after OTP (not a second Cart on top of it).
+  const login = (reason: string) => nav.push('Login', { returnTo: nav.stack, reason });
   return (
-    <Card style={{ padding: 18, marginTop: 14 }}>
-      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
-        <Icon name="gift" size={20} color={C.accent} />
-        <Text style={{ color: C.text, fontSize: 18, fontWeight: '800', flex: 1 }}>Coupons & offers</Text>
-      </View>
-      <Text style={{ color: C.muted, fontSize: 13, marginTop: 4 }}>
-        {offers.length ? 'Log in to see prices and apply one of these at checkout.' : 'Log in to see prices, offers and coupons for your cart.'}
-      </Text>
-      <OfferChips onPick={() => requireLogin({ name: 'Cart' }, 'Log in to apply this coupon')} />
+    <Card style={{ padding: 18 }}>
+      <Pressable onPress={() => login('Log in to see prices')} style={{ flexDirection: 'row', alignItems: 'center', gap: 12 }}>
+        <Icon name="lock" size={22} color={C.accent} />
+        <View style={{ flex: 1 }}>
+          <Text style={{ color: C.text, fontSize: 16, fontWeight: '800' }}>Log in to see prices</Text>
+          <Text style={{ color: C.muted, fontSize: 13, marginTop: 2 }}>Your cart is saved. Verify your mobile number to see prices, offers and the total.</Text>
+        </View>
+      </Pressable>
+      <Btn title="Log in with OTP" icon="arrow-right" style={{ marginTop: 14 }} onPress={() => login('Log in to see prices')} />
+      {offers.length > 0 && (
+        <>
+          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10, marginTop: 18 }}>
+            <Icon name="gift" size={18} color={C.accent} />
+            <Text style={{ color: C.text, fontSize: 16, fontWeight: '800', flex: 1 }}>Coupons & offers</Text>
+          </View>
+          <Text style={{ color: C.muted, fontSize: 13, marginTop: 4 }}>Tap one — it is applied as soon as you log in.</Text>
+          <OfferChips
+            active={couponCode}
+            onPick={code => {
+              applyCoupon(code);
+              login('Log in to apply this coupon');
+            }}
+          />
+        </>
+      )}
     </Card>
   );
 }
@@ -403,6 +422,33 @@ export function CartScreen() {
         )}
 
 
+        {/* Login / coupons first, like Zepto: reachable without scrolling past a long cart. */}
+        <View style={{ marginBottom: 14 }}>
+        {requestMode ? (
+          <Card style={{ padding: 20 }}>
+            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12 }}>
+              <Icon name="file" size={22} color={C.accent} />
+              <View style={{ flex: 1 }}>
+                <Text style={{ color: C.text, fontSize: 16, fontWeight: '800' }}>Place a request</Text>
+                <Text style={{ color: C.muted, fontSize: 13, marginTop: 2 }}>HARDVO will review your items, set your price and confirm the order. You'll see it in Orders as "Placed order".</Text>
+              </View>
+            </View>
+          </Card>
+        ) : !showPrices ? (
+          <GuestOffers />
+        ) : isPartner ? (
+          <View style={[st.coupon, { marginTop: 0 }]}>
+            <Icon name="shield-check" size={24} color={C.accent} />
+            <View style={{ flex: 1, marginLeft: 14 }}>
+              <Text style={{ color: C.text, fontSize: 16, fontWeight: '700' }}>{partnerLabel(user.partnerType)} pricing applied</Text>
+              <Text style={{ color: C.yellowSoft, fontSize: 14, marginTop: 2 }}>Net partner rates from HARDVO · coupons not applicable</Text>
+            </View>
+          </View>
+        ) : (
+          <CouponBox itemTotal={bill.itemTotal} discount={bill.coupon} />
+        )}
+        </View>
+
         <Card style={{ padding: 0 }}>
           {lines.map((l, i) => {
             const p = getProduct(l.id);
@@ -470,40 +516,6 @@ export function CartScreen() {
           <Text style={{ color: C.accent, fontWeight: '700' }}>Add more items</Text>
         </Pressable>
 
-        {requestMode ? (
-          <Card style={{ padding: 20, marginTop: 14 }}>
-            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12 }}>
-              <Icon name="file" size={22} color={C.accent} />
-              <View style={{ flex: 1 }}>
-                <Text style={{ color: C.text, fontSize: 16, fontWeight: '800' }}>Place a request</Text>
-                <Text style={{ color: C.muted, fontSize: 13, marginTop: 2 }}>HARDVO will review your items, set your price and confirm the order. You'll see it in Orders as "Placed order".</Text>
-              </View>
-            </View>
-          </Card>
-        ) : !showPrices ? (
-          <>
-            <Card style={{ padding: 20, marginTop: 14 }}>
-              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12 }}>
-                <Icon name="lock" size={22} color={C.accent} />
-                <View style={{ flex: 1 }}>
-                  <Text style={{ color: C.text, fontSize: 16, fontWeight: '800' }}>Log in to see prices</Text>
-                  <Text style={{ color: C.muted, fontSize: 13, marginTop: 2 }}>Your cart is saved. Verify your mobile number to see prices, offers and the total.</Text>
-                </View>
-              </View>
-            </Card>
-            <GuestOffers />
-          </>
-        ) : isPartner ? (
-          <View style={st.coupon}>
-            <Icon name="shield-check" size={24} color={C.accent} />
-            <View style={{ flex: 1, marginLeft: 14 }}>
-              <Text style={{ color: C.text, fontSize: 16, fontWeight: '700' }}>{partnerLabel(user.partnerType)} pricing applied</Text>
-              <Text style={{ color: C.yellowSoft, fontSize: 14, marginTop: 2 }}>Net partner rates from HARDVO · coupons not applicable</Text>
-            </View>
-          </View>
-        ) : (
-          <CouponBox itemTotal={bill.itemTotal} discount={bill.coupon} />
-        )}
 
         {/* 36 · Cart total — same as the website: subtotal, coupon, total. Delivery is added at checkout. */}
         {showPrices && (
