@@ -30,6 +30,9 @@ function useDebounced<T>(value: T, ms = 300) {
 
 /* ---------- 22 · Product Search, 23 · Filters, 24 · Sorting ---------- */
 
+/** Photo (image) search is hidden for now — it isn't reliably working yet. Flip to true to re-enable. */
+const SHOW_IMAGE_SEARCH = false;
+
 export function SearchScreen() {
   const nav = useNav();
   const { recent, pushRecent } = useStore();
@@ -228,15 +231,17 @@ export function SearchScreen() {
             style={st.actionIcon}>
             <Icon name="mic" size={19} color={voiceListening ? C.accent : C.muted} />
           </Pressable>
-          <Pressable
-            accessibilityRole="button"
-            accessibilityLabel="Search by photo"
-            onPress={openPhotoPicker}
-            disabled={imageBusy}
-            hitSlop={8}
-            style={st.actionIcon}>
-            {imageBusy ? <ActivityIndicator size="small" color={C.accent} /> : <Icon name="camera" size={19} color={C.muted} />}
-          </Pressable>
+          {SHOW_IMAGE_SEARCH ? (
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel="Search by photo"
+              onPress={openPhotoPicker}
+              disabled={imageBusy}
+              hitSlop={8}
+              style={st.actionIcon}>
+              {imageBusy ? <ActivityIndicator size="small" color={C.accent} /> : <Icon name="camera" size={19} color={C.muted} />}
+            </Pressable>
+          ) : null}
         </View>
       </View>
 

@@ -1,6 +1,6 @@
 /** AI shopping assistant — chat + voice, with product cards and cart / checkout actions. */
 import React, { useEffect, useRef, useState } from 'react';
-import { ActivityIndicator, Image, Keyboard, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
+import { ActivityIndicator, Image, Keyboard, Linking, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import { CircleBtn, Screen, useBottomInset, useKeyboardHeight } from '../components';
 import { Icon } from '../icons';
 import { useNav } from '../nav';
@@ -241,14 +241,33 @@ export function AssistantScreen() {
   );
 }
 
-/** Floating "Ask HARDVO" button, rendered globally; hides itself on screens where it would be in the way. */
+/** HARDVO support WhatsApp number (voice/chat). Shown to customers in place of the AI assistant. */
+const SUPPORT_WHATSAPP = '919560678708';
+
+/**
+ * Floating button, rendered globally; hides itself on screens where it would be in the way.
+ * - Partner accounts get the AI assistant.
+ * - Everyone else (customer / guest) gets a WhatsApp call button (AI is partner-only for now).
+ */
 export function AssistantFab() {
   const nav = useNav();
+  const { user } = useStore();
   const hidden = ['Assistant', 'Login', 'Otp', 'UserType', 'PartnerForm', 'Checkout', 'Payment', 'PaymentFailed', 'Success', 'Cart'];
   if (hidden.includes(nav.route.name)) return null;
+
+  if (user.type === 'partner') {
+    return (
+      <Pressable style={cs.fab} onPress={() => nav.push('Assistant')} accessibilityLabel="Open HARDVO assistant">
+        <Icon name="zap" size={22} color={C.bg} />
+      </Pressable>
+    );
+  }
   return (
-    <Pressable style={cs.fab} onPress={() => nav.push('Assistant')} accessibilityLabel="Open HARDVO assistant">
-      <Icon name="zap" size={22} color={C.bg} />
+    <Pressable
+      style={[cs.fab, cs.fabWa]}
+      onPress={() => Linking.openURL(`https://wa.me/${SUPPORT_WHATSAPP}`).catch(() => notify('WhatsApp not available'))}
+      accessibilityLabel="Call HARDVO on WhatsApp">
+      <Icon name="phone" size={22} color="#FFFFFF" />
     </Pressable>
   );
 }
@@ -282,4 +301,5 @@ const cs = StyleSheet.create({
   iconBtn: { width: 44, height: 44, alignItems: 'center', justifyContent: 'center' },
   sendBtn: { width: 44, height: 44, borderRadius: 14, backgroundColor: C.accent, alignItems: 'center', justifyContent: 'center' },
   fab: { position: 'absolute', right: 16, bottom: 96, width: 52, height: 52, borderRadius: 26, backgroundColor: C.accent, alignItems: 'center', justifyContent: 'center', elevation: 6, shadowColor: '#000', shadowOpacity: 0.3, shadowRadius: 8, shadowOffset: { width: 0, height: 3 } },
+  fabWa: { backgroundColor: '#25D366' },
 });
