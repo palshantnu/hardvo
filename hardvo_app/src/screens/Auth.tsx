@@ -433,7 +433,11 @@ export function UserTypeScreen() {
           <View style={{ marginTop: 24, gap: 12 }}>
             {[
               { id: 'customer' as Role, name: 'Customer', icon: 'user', blurb: 'Shop hardware for your home — start right away' },
-              ...(roles.types ?? []).map(t => ({ id: t.id as Role, name: t.name, icon: roleIcon(t.name), blurb: roleBlurb(t) })),
+              ...(roles.types ?? [])
+                // Warehouse sign-up is hidden for now (only Customer, Partner, AoA/RWA or Contractor).
+                // To show it again, delete this .filter line.
+                .filter(t => !/warehouse/i.test(t.name))
+                .map(t => ({ id: t.id as Role, name: t.name, icon: roleIcon(t.name), blurb: roleBlurb(t) })),
             ].map(r => (
               <Pressable
                 key={String(r.id)}
